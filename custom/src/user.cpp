@@ -139,8 +139,8 @@ void runPreAutonomous() {
   toggle_piston_state = false;
   // Autonomous routines for the selector, in the order they appear on the Brain screen
   //addAuton("Left 3 Pin", southAuton);
-  addAuton("Side for South", southSideAuto); 
-  //addAuton("Skills for South", southSkills); 
+  //addAuton("Side for South", southSideAuto); 
+  addAuton("Skills for South", southSkills);
   //addAuton("Odom Test", exampleAuton2);
   //addAuton("Red Goal Rush", redGoalRush);
   //addAuton("Async Example", asyncExample);
