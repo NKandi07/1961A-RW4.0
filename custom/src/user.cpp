@@ -30,6 +30,22 @@ bool last_button_a = false;
 bool toggle_piston_state = false;
 bool last_button_left_arrow = false;
 
+// Manual autonomous trigger edge tracking
+bool last_button_x = false;
+
+// L2 edge tracking & auto-lower cascade to 0 deg
+bool last_l2 = false;
+bool auto_lowering = false;
+int auto_lower_timeout = 0; // Safety timeout ticks (10ms each)
+
+// Auto-lift cascade after claw activates (grabs)
+bool auto_lifting = false;
+double auto_lift_start_pos = 0;
+int auto_lift_delay_timer = 0; // Delay ticks (10ms each) to let claw seal before lifting
+int auto_lift_timeout = 0;     // Safety timeout ticks (10ms each) to prevent runaway lift
+const double auto_lift_degrees = 400;  // Amount to lift after grabbing (~1 inch off floor to clear tiles)
+const double auto_lift_voltage = 5.0; // Controlled lift speed to prevent momentum overshoot
+
 void runDriver() {
   stopChassis(coast);
   heading_correction = false;
@@ -55,8 +71,17 @@ void runDriver() {
     button_left_arrow = controller_1.ButtonLeft.pressing();
     button_right_arrow = controller_1.ButtonRight.pressing();
 
+    // Smoothly scale drivetrain speed down from 100% (<= 900 deg) to 50% (>= 1200 deg)
+    double cascade_height = std::fabs(cascade.position(deg));
+    double drive_scale = 1.0;
+    if (cascade_height >= 1200.0) {
+      drive_scale = 0.5;
+    } else if (cascade_height > 900.0) {
+      drive_scale = 1.0 - 0.5 * ((cascade_height - 900.0) / 300.0);
+    }
+
     // default tank drive or replace it with your preferred driver code here:
-    driverArcade(ch3, ch1);
+    driverArcade(ch3 * drive_scale, ch1 * drive_scale);
     // Arcade on the left stick:           driverArcade(ch3, ch4);
     // Split arcade (left fwd, right turn): driverArcade(ch3, ch1);
     // X-drive, mecanum or H-drive:         driverHolonomic(ch3, ch4, ch1);  or driverFieldCentric(ch3, ch4, ch1);
@@ -67,26 +92,62 @@ void runDriver() {
     // - R2: Fast lift downward at 70% speed (8.4V instead of 12V)
     // - Up Arrow: Fine adjustment upward (4V)
     // - Down Arrow: Fine adjustment downward at 70% speed (2.1V instead of 3V)
+    // - Auto-lift: Automatically raises cascade ~75 deg (~1 inch) after claw grabs
     double cascade_position = cascade.position(deg);
     if (r1 && !r2 && cascade_position < cascade_max_height) {
       cascade.spin(reverse, 12, volt);
+      auto_lifting = false;  // Driver manual input cancels auto-lift
+      auto_lowering = false; // Driver manual input cancels auto-lower
     } else if (r2 && !r1 && cascade_position > cascade_min_height) {
       cascade.spin(fwd, 8.4, volt); // 70% of original 12V speed
+      auto_lifting = false;  // Driver manual input cancels auto-lift
+      auto_lowering = false; // Driver manual input cancels auto-lower
     } else if (button_up_arrow && !button_down_arrow && cascade_position < cascade_max_height) {
       cascade.spin(reverse, 4, volt);
+      auto_lifting = false;  // Driver manual input cancels auto-lift
+      auto_lowering = false; // Driver manual input cancels auto-lower
     } else if (button_down_arrow && !button_up_arrow && cascade_position > cascade_min_height) {
       cascade.spin(fwd, 2.1, volt); // 70% of original 3V speed
+      auto_lifting = false;  // Driver manual input cancels auto-lift
+      auto_lowering = false; // Driver manual input cancels auto-lower
+    } else if (auto_lifting) {
+      if (auto_lift_delay_timer > 0) {
+        auto_lift_delay_timer--;       // Wait for claw pneumatics to seal tight before lifting
+        auto_lift_start_pos = cascade.position(deg); // Keep updating start position right until motion begins
+        cascade.stop(hold);
+      } else if (std::fabs(cascade.position(deg) - auto_lift_start_pos) < auto_lift_degrees && auto_lift_timeout > 0) {
+        auto_lift_timeout--;
+        cascade.spin(reverse, auto_lift_voltage, volt); // Smooth, controlled lift upward
+      } else {
+        auto_lifting = false;          // Target height reached or safety timeout
+        cascade.stop(hold);
+      }
+    } else if (auto_lowering) {
+      if (std::fabs(cascade_position) > 2.0 && auto_lower_timeout > 0) {
+        auto_lower_timeout--; // Let cascade.spinToPosition(0, deg, false) finish moving to 0
+      } else {
+        auto_lowering = false;
+        cascade.stop(hold);
+      }
     } else {
       cascade.stop(hold);
     }
 
-    if (l1 && !l2) {
+    if (l1) {
       toggle.spin(reverse, 8, volt);
-    } else if (l2 && !l1) {
-      toggle.spin(fwd, 8, volt);
     } else {
       toggle.stop(hold);
     }
+
+    // L2: Bring cascade down to 0 deg at 70% speed
+    if (l2 && !last_l2) {
+      auto_lifting = false;
+      auto_lowering = true;
+      auto_lower_timeout = 250; // 2.5s safety cap
+      cascade.setVelocity(70, pct);
+      cascade.spinToPosition(0, deg, false);
+    }
+    last_l2 = l2;
 
     // Claw pneumatic control:
     // Controlled ONLY by Button A as a toggle (Button B removed).
@@ -106,6 +167,15 @@ void runDriver() {
       toggle_piston.set(toggle_piston_state);       // Apply new state to 3-wire solenoid A
     }
     last_button_left_arrow = button_left_arrow;    // Update previous button state for edge detection
+
+    // Manual autonomous trigger:
+    // Press Button X during Driver mode to run the currently selected autonomous routine
+    // (such as Skills for South) without needing field control or a competition switch.
+    if (button_x && !last_button_x) {
+      stopChassis(coast);
+      runSelectedAuton();
+    }
+    last_button_x = button_x;
 
     wait(10, msec);
   }
@@ -139,8 +209,8 @@ void runPreAutonomous() {
   toggle_piston_state = false;
   // Autonomous routines for the selector, in the order they appear on the Brain screen
   //addAuton("Left 3 Pin", southAuton);
-  //addAuton("Side for South", southSideAuto); 
-  addAuton("Skills for South", southSkills);
+  addAuton("Side for South", southSideAuto); 
+  //addAuton("Skills for South", southSkills); 
   //addAuton("Odom Test", exampleAuton2);
   //addAuton("Red Goal Rush", redGoalRush);
   //addAuton("Async Example", asyncExample);
