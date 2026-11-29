@@ -1,0 +1,322 @@
+<title>Route Lab</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+  /* Layout: routes rail | field stage | code bench. Stacks to one column on phones. */
+  :root {
+    --bg: #eef0f3; --panel: #ffffff; --panel-2: #f6f7f9; --text: #1b2028; --muted: #5d6573; --line: #d5d9e0;
+    --tile: #dfe2e7; --field-edge: #c9cdd4; --tape: #ffffff; --wall: #5a6270;
+    --accent: #e3a600; --accent-ink: #1b1700; --red: #d63a3a; --blue: #2470c7; --yellow: #e6b300; --goal-black: #2f343c;
+    --true: #2470c7; --belief: #c4570f; --ghost: #8a6fd1; --robot: rgba(36, 112, 199, 0.16);
+    --cup-opaque: #5a616c; --cup-clear: #d7dce3; --good: #2a8441; --warn: #b8322a; --focus: #2470c7;
+    --code-bg: #f8f9fb; --err-bg: #fde7e5;
+    --display: "Barlow Semi Condensed", "Arial Narrow", system-ui, sans-serif;
+    --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #101318; --panel: #181c23; --panel-2: #1d222a; --text: #e4e7ec; --muted: #98a0ae; --line: #2a303a;
+      --tile: #262c35; --field-edge: #1c2129; --tape: #c8cfd9; --wall: #8c95a4;
+      --accent: #f0b72a; --accent-ink: #1b1700; --red: #f06a6a; --blue: #5aa2f0; --yellow: #f0c232; --goal-black: #0d0f12;
+      --true: #5aa2f0; --belief: #f08a48; --ghost: #a892ea; --robot: rgba(90, 162, 240, 0.18);
+      --cup-opaque: #6c7480; --cup-clear: #3a424e; --good: #5fcf7a; --warn: #f07a70; --focus: #5aa2f0;
+      --code-bg: #14181e; --err-bg: #3a1f1f; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #101318; --panel: #181c23; --panel-2: #1d222a; --text: #e4e7ec; --muted: #98a0ae; --line: #2a303a;
+    --tile: #262c35; --field-edge: #1c2129; --tape: #c8cfd9; --wall: #8c95a4;
+    --accent: #f0b72a; --accent-ink: #1b1700; --red: #f06a6a; --blue: #5aa2f0; --yellow: #f0c232; --goal-black: #0d0f12;
+    --true: #5aa2f0; --belief: #f08a48; --ghost: #a892ea; --robot: rgba(90, 162, 240, 0.18);
+    --cup-opaque: #6c7480; --cup-clear: #3a424e; --good: #5fcf7a; --warn: #f07a70; --focus: #5aa2f0;
+    --code-bg: #14181e; --err-bg: #3a1f1f; color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.45 var(--body); margin: 0; }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  button, select { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--muted); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+  input[type=number], input[type=text] { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; min-width: 0; }
+  .wrap { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 12px 24px; }
+  .bar { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; margin-bottom: 12px; }
+  .bar h1 { font: 700 26px/1 var(--display); letter-spacing: 0.01em; margin: 0; }
+  .bar h1 span { color: var(--accent); }
+  .bar .sub { color: var(--muted); font-size: 13px; }
+  #saveStatus { margin-left: auto; font-size: 13px; color: var(--muted); }
+  #saveStatus[data-kind="good"] { color: var(--good); }
+  #saveStatus[data-kind="warn"] { color: var(--warn); }
+  .layout { display: grid; grid-template-columns: 220px minmax(320px, 1fr) minmax(360px, 1.05fr); gap: 14px; align-items: start; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+  .label { font: 600 12px/1 var(--display); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+
+  /* Routes rail */
+  .rail { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .rail-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  #routeList { display: flex; flex-direction: column; gap: 4px; }
+  .route { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; text-align: left; padding: 8px 10px; background: transparent; border: 1px solid transparent; border-radius: 8px; }
+  .route:hover { background: var(--panel-2); }
+  .route.active { background: var(--panel-2); border-color: var(--line); box-shadow: inset 3px 0 0 var(--accent); }
+  .route-name { font-weight: 600; overflow-wrap: anywhere; }
+  .route-meta { grid-column: 1; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .route-score { grid-row: 1 / span 2; grid-column: 2; align-self: center; font: 600 13px var(--mono); color: var(--muted); }
+  #routePick { display: none; width: 100%; }
+  .note { font-size: 12px; color: var(--muted); }
+
+  /* Stage */
+  .stage { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .stage-top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; background: transparent; }
+  .seg button[aria-pressed="true"] { background: var(--text); color: var(--panel); }
+  #viewHint { color: var(--muted); font-size: 12px; margin-left: auto; }
+  #field { width: 100%; display: block; border-radius: 6px; touch-action: manipulation; }
+  #view3dHost { width: 100%; aspect-ratio: 1 / 1; max-width: 100%; border-radius: 6px; overflow: hidden; }
+  #view3dHost canvas { width: 100% !important; height: 100% !important; display: block; }
+  .transport { display: grid; grid-template-columns: auto 1fr auto auto; gap: 8px; align-items: center; }
+  #time { width: 100%; accent-color: var(--accent); }
+  #clock { font: 13px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; min-height: 26px; }
+  .chip { font: 500 12px var(--mono); padding: 3px 8px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); }
+  .chip.red { color: #fff; background: var(--red); border-color: var(--red); }
+  .chip.blue { color: #fff; background: var(--blue); border-color: var(--blue); }
+  .chip.good { color: var(--good); }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .legend i { display: inline-block; width: 18px; border-top: 3px solid; vertical-align: middle; margin-right: 5px; }
+
+  /* Bench */
+  .bench { display: flex; flex-direction: column; min-width: 0; }
+  [role="tablist"] { display: flex; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
+  [role="tab"] { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 8px 10px; font: 600 14px var(--display); letter-spacing: 0.03em; color: var(--muted); }
+  [role="tab"][aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+  .tabpanel { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
+  .field-in { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .field-in span { font-size: 12px; color: var(--muted); }
+  .field-in.grow { flex: 1 1 160px; }
+  .field-in.num input { width: 78px; }
+  #routeName { width: 100%; font-weight: 600; }
+  .editor { display: grid; grid-template-columns: auto 1fr; border: 1px solid var(--line); border-radius: 8px; background: var(--code-bg); overflow: hidden; height: min(52vh, 520px); min-height: 260px; }
+  #gutter { overflow: hidden; padding: 8px 6px 8px 10px; font: 12.5px/1.55 var(--mono); color: var(--muted); text-align: right; user-select: none; border-right: 1px solid var(--line); min-width: 42px; }
+  #gutter div.err { background: var(--err-bg); color: var(--warn); font-weight: 600; border-radius: 3px; }
+  #code { resize: none; border: 0; outline: none; padding: 8px 10px; font: 12.5px/1.55 var(--mono); background: transparent; white-space: pre; overflow: auto; tab-size: 2; min-width: 0; }
+  #code:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
+  .runbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  #runBtn { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font: 700 15px var(--display); letter-spacing: 0.04em; padding: 7px 22px; }
+  #runBtn.stop { background: var(--warn); border-color: var(--warn); color: #fff; }
+  .check { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
+  #seed { width: 64px; }
+  #console { font: 12px/1.5 var(--mono); background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; max-height: 140px; overflow: auto; }
+  #console:empty::before { content: "Messages from printf() and errors show here."; color: var(--muted); }
+  #console .err { color: var(--warn); }
+  #console .ok { color: var(--good); }
+  .big { font: 700 34px/1 var(--display); }
+  .big.red { color: var(--red); } .big.blue { color: var(--blue); }
+  .scores { display: flex; gap: 16px; align-items: baseline; }
+  .muted { color: var(--muted); }
+  .grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 13px; }
+  .grid .k { color: var(--muted); }
+  .grid .warn { color: var(--warn); }
+  ul.plain { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+  ul.plain li { padding: 2px 0; }
+  #events { max-height: 300px; overflow: auto; }
+  #events li { display: grid; grid-template-columns: 3.8em 1fr; gap: 8px; padding: 3px 6px; border-radius: 5px; cursor: pointer; color: var(--muted); }
+  #events li.past { color: var(--text); }
+  #events li.rule { color: var(--warn); }
+  #events li:hover { background: var(--panel-2); }
+  #events .t { font-family: var(--mono); text-align: right; font-variant-numeric: tabular-nums; }
+  textarea.json { font: 12px/1.5 var(--mono); width: 100%; min-height: 160px; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; resize: vertical; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .help h3 { font: 600 15px var(--display); margin: 6px 0 0; letter-spacing: 0.02em; }
+  .help p, .help li { max-width: 68ch; }
+  .help code, .note code { font: 12px var(--mono); background: var(--panel-2); padding: 1px 4px; border-radius: 3px; }
+  #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); background: var(--text); color: var(--panel); padding: 8px 14px; border-radius: 8px; font-size: 13px; z-index: 20; }
+  #copyFallback { width: 100%; font: 12px var(--mono); }
+  .confirm { border: 1px solid var(--warn); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  #emptyState { border: 1px dashed var(--line); border-radius: 8px; padding: 10px; font-size: 13px; display: flex; flex-direction: column; gap: 8px; }
+  #bootError { color: var(--warn); }
+
+  @media (max-width: 1180px) {
+    .layout { grid-template-columns: minmax(300px, 1fr) minmax(340px, 1fr); }
+    .rail { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: center; }
+    #routeList { display: none; }
+    #routePick { display: block; flex: 1 1 220px; width: auto; }
+  }
+  @media (max-width: 760px) {
+    .layout { grid-template-columns: 1fr; }
+    .editor { height: 56vh; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; } }
+</style>
+
+<div class="wrap">
+  <header class="bar">
+    <h1>Route <span>Lab</span></h1>
+    <span class="sub">Override autonomous routes on a simulated field, using this robot's RW-Template code</span>
+    <span id="saveStatus" role="status">Loading…</span>
+  </header>
+  <p id="bootError" hidden></p>
+
+  <div class="layout">
+    <aside class="panel rail" aria-label="Routes">
+      <div class="label">Routes</div>
+      <select id="routePick" aria-label="Open route"></select>
+      <div id="routeList"></div>
+      <div id="emptyState" hidden>
+        <span>No saved routes yet. Start from the routines in your code (<span id="seedList"></span>) or a blank one.</span>
+        <button id="seedBtn" type="button">Add routes from my code</button>
+      </div>
+      <div class="rail-actions">
+        <button id="newBtn" type="button">New</button>
+        <button id="dupBtn" type="button">Duplicate</button>
+        <button id="deleteBtn" type="button">Delete</button>
+      </div>
+      <div class="rail-actions">
+        <button id="openFileBtn" type="button">Open savefile</button>
+        <input type="file" id="fileInput" accept=".json,.cpp,.txt,application/json,text/plain" hidden>
+      </div>
+      <div class="confirm" id="importConfirm" hidden>
+        <span>A route named <strong id="importName"></strong> is already here.</span>
+        <div class="rail-actions"><button id="importReplace" type="button">Replace it</button><button id="importBoth" type="button">Keep both</button><button id="importCancel" type="button">Cancel</button></div>
+      </div>
+      <div class="confirm" id="confirmDelete" hidden>
+        <span>Delete <strong id="deleteName"></strong>? This can't be undone.</span>
+        <div class="rail-actions"><button id="doDelete" type="button">Delete it</button><button id="cancelDelete" type="button">Keep it</button></div>
+      </div>
+      <p class="note" id="storeNote" hidden>Saving to the artifact isn't available here (for example when you're signed out), so routes are kept in this browser only. Use Download savefile to keep a route.</p>
+    </aside>
+
+    <section class="panel stage" aria-label="Field">
+      <div class="stage-top">
+        <div class="seg" role="group" aria-label="View">
+          <button id="view2d" type="button" aria-pressed="true">Top</button>
+          <button id="view3d" type="button" aria-pressed="false">3D</button>
+        </div>
+        <label class="check"><input type="checkbox" id="ghostToggle" checked> Show last run</label>
+        <span id="viewHint"></span>
+      </div>
+      <canvas id="field" aria-label="Field, robot and Scoring Objects"></canvas>
+      <div id="view3dHost" hidden></div>
+      <div class="transport">
+        <button id="playBtn" type="button" disabled>Play</button>
+        <input type="range" id="time" min="0" max="0" value="0" disabled aria-label="Time">
+        <select id="speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+        <span id="clock">0.00 s</span>
+      </div>
+      <div class="chips" id="liveScore"></div>
+      <div class="legend">
+        <span><i style="border-color:var(--true)"></i>Robot's real path</span>
+        <span><i style="border-color:var(--belief);border-top-style:dashed"></i>Where RW thought it was</span>
+        <span><i style="border-color:var(--ghost);border-top-style:dotted"></i>Last run</span>
+      </div>
+    </section>
+
+    <section class="panel bench" aria-label="Route">
+      <div role="tablist" aria-label="Route tools">
+        <button role="tab" id="tabCode" aria-controls="panelCode" aria-selected="true" type="button">Code</button>
+        <button role="tab" id="tabResults" aria-controls="panelResults" aria-selected="false" type="button">Results</button>
+        <button role="tab" id="tabRobot" aria-controls="panelRobot" aria-selected="false" type="button">Robot</button>
+        <button role="tab" id="tabHelp" aria-controls="panelHelp" aria-selected="false" type="button">Help</button>
+      </div>
+
+      <div class="tabpanel" id="panelCode" role="tabpanel" aria-labelledby="tabCode">
+        <div class="row">
+          <label class="field-in grow"><span>Name</span><input type="text" id="routeName" autocomplete="off"></label>
+          <label class="field-in"><span>Start function</span><select id="routeEntry"></select></label>
+        </div>
+        <div class="row">
+          <label class="field-in"><span>Mode</span><select id="routeMode"><option value="match">Match (15 s)</option><option value="skills">Skills (60 s)</option></select></label>
+          <label class="field-in" id="allianceWrap"><span>Alliance</span><select id="routeAlliance"><option value="red">Red</option><option value="blue">Blue</option></select></label>
+          <label class="field-in num"><span>Start x (in)</span><input type="number" id="startX" step="0.5"></label>
+          <label class="field-in num"><span>Start y (in)</span><input type="number" id="startY" step="0.5"></label>
+          <label class="field-in num"><span>Heading (°)</span><input type="number" id="startH" step="5"></label>
+          <div class="row" style="gap:4px">
+            <button id="turnLeft" type="button" aria-label="Turn start heading 15 degrees left">↺</button>
+            <button id="turnRight" type="button" aria-label="Turn start heading 15 degrees right">↻</button>
+            <button id="placeBtn" type="button" aria-pressed="false">Place on field</button>
+          </div>
+        </div>
+        <div class="editor">
+          <div id="gutter" aria-hidden="true"></div>
+          <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Route code (C++)"></textarea>
+        </div>
+        <div class="runbar">
+          <button id="runBtn" type="button">Run</button>
+          <label class="check"><input type="checkbox" id="realistic" checked> Realistic (slip, IMU drift)</label>
+          <label class="check">Seed <input type="number" id="seed" value="1" min="1" step="1"></label>
+          <select id="history" aria-label="Restore an earlier version" disabled></select>
+          <button id="downloadBtn" type="button">Download savefile</button>
+          <button id="copyCpp" type="button">Copy C++</button>
+          <button id="copyStart" type="button">Copy start</button>
+        </div>
+        <p class="note" id="copyFallbackNote" hidden></p>
+        <textarea id="copyFallback" hidden readonly aria-label="Text to copy"></textarea>
+        <div id="console" aria-live="polite"></div>
+        <p class="note">Ctrl+Enter runs, Ctrl+S saves. Edits save on their own.</p>
+      </div>
+
+      <div class="tabpanel" id="panelResults" role="tabpanel" aria-labelledby="tabResults" hidden>
+        <p id="resultsEmpty" class="muted">Run the route to see its score, where it ended, and everything that happened on the field.</p>
+        <div id="resultsBody" hidden>
+          <div class="card"><div class="label">Score</div><div id="resultHead"></div><ul class="plain" id="scoreLines"></ul></div>
+          <div class="card"><div class="label">Robot</div><div class="grid" id="poseGrid"></div></div>
+          <div class="card"><div class="label">What happened</div><ul class="plain" id="events"></ul></div>
+        </div>
+      </div>
+
+      <div class="tabpanel" id="panelRobot" role="tabpanel" aria-labelledby="tabRobot" hidden>
+        <div class="card"><div class="label">From the robot's code</div><div class="grid" id="robotGrid"></div>
+          <p class="note">Made from <code>custom/src/robot-config.cpp</code> and <code>sim/robot-mechanisms.json</code>.</p></div>
+        <div class="card">
+          <div class="label">Try other values</div>
+          <p class="note">JSON that changes settings for every run here, without touching the code. For example <code>{"settings": {"turn_kp": 0.9, "distance_kd": 6}, "mechanisms": {"drive": {"inches_per_motor_rev": 5.3}}}</code></p>
+          <textarea class="json" id="overrides" spellcheck="false" aria-label="Setting overrides (JSON)"></textarea>
+          <div class="rail-actions"><button id="saveOverrides" type="button">Save settings</button><button id="resetOverrides" type="button">Clear</button></div>
+          <span class="note" id="overridesMsg"></span>
+        </div>
+        <div class="card">
+          <div class="label">Shared code</div>
+          <p class="note">Helper functions every route can call (like a cascade height helper). Saved for all routes.</p>
+          <textarea class="json" id="sharedCode" spellcheck="false" aria-label="Shared helper code (C++)"></textarea>
+          <div class="rail-actions"><button id="saveShared" type="button">Save shared code</button></div>
+        </div>
+      </div>
+
+      <div class="tabpanel help" id="panelHelp" role="tabpanel" aria-labelledby="tabHelp" hidden>
+        <h3>Writing a route</h3>
+        <p>Write C++ exactly as in <code>custom/src/autonomous.cpp</code>, and pick which function runs under Start function. Routes can call each other's functions only if they're in the same route, or in Shared code (Robot tab).</p>
+        <ul>
+          <li>Motion: <code>driveTo</code>, <code>turnToAngle</code> (including <code>clockwise</code>), <code>moveToPoint</code>, <code>boomerang</code>, <code>swing</code>, <code>curveCircle</code>, <code>turnToPoint</code>, <code>setPose</code>, <code>stopChassis</code>, <code>driveChassis</code></li>
+          <li>Async: <code>runAsync([]{ ... })</code>, <code>waitForMotion</code>, <code>waitUntilTraveled</code>, <code>waitUntilTurned</code>, <code>waitUntilNear</code>, <code>cancelMotion</code>, <code>isMotionRunning</code>, <code>thread</code></li>
+          <li>Devices from robot-config.cpp: <code>cascade.spinToPosition(...)</code>, <code>toggle.spinFor(...)</code>, <code>claw_piston.set(...)</code>, and the rest</li>
+          <li>Skills Match Loads: <code>matchLoad(LOAD_PIN)</code>, <code>matchLoad(LOAD_PIN_CUP, LOADER_RED_TOP)</code>, <code>matchLoadPinsLeft()</code></li>
+          <li>Also: <code>wait</code>, <code>waitUntil</code>, <code>printf</code>, <code>x_pos</code>, <code>y_pos</code>, <code>getInertialHeading()</code>, and math like <code>fabs</code>, <code>hypot</code>, <code>atan2</code></li>
+        </ul>
+        <p>Not here yet: motion profiles and path following (<code>driveProfiled</code>, <code>followPath</code>), distance-sensor resets, MCL, pointers, classes, and arrays.</p>
+        <h3>Start position</h3>
+        <p>Field-centered inches seen from the audience: x to the right (toward blue), y away from the audience, walls at ±70.2. Heading 0 faces the far wall, 90 faces blue. Use Place on field, then the turn buttons.</p>
+        <h3>How close is it to the real robot?</h3>
+        <p>It runs the same RW motion code, PID values and drive physics as the project's simulator, and matches it exactly on the same route. Sizes marked as estimates (claw position, lift height per degree, real travel per motor turn) come from the route values and should be measured on the robot.</p>
+        <h3>Back to the code</h3>
+        <h3>Savefiles</h3>
+        <p>Download savefile saves the open route (its code, start function, mode, start pose and earlier versions) as a <code>.json</code> file. Open savefile brings it back, on any computer, signed in or not. It also opens a plain <code>.cpp</code> or <code>.txt</code> file of route code. When you're signed out, routes are kept in that browser only, so download a savefile before you leave.</p>
+        <p>Copy C++ puts the route on the clipboard to paste into <code>custom/src/autonomous.cpp</code>. Copy start gives the line for <code>sim/routes.json</code>. In Claude Code, you can also ask Claude to bring the Route Lab routes into the project: they're saved in this artifact.</p>
+        <p class="note">Routes found in the code when this was published: <span id="seedList2"></span> <button id="seedBtn2" type="button">Add any that are missing</button></p>
+      </div>
+    </section>
+  </div>
+</div>
+<div id="toast" role="status" hidden></div>
+
+<script src="game.js"></script>
+<script src="engine.js"></script>
+<script src="rw.js"></script>
+<script src="translate.js"></script>
+<script src="runner.js"></script>
+<script src="viewer.js"></script>
+<script src="app.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>

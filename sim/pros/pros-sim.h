@@ -439,13 +439,21 @@ class Optical {
 
 // The three-wire ports: outputs remember what they were set to, inputs read as untouched
 namespace adi {
+// 'A'-'H', 'a'-'h' or 1-8 to the simulator's 3-wire index (A = 0)
+inline int32_t simPortIndex(uint8_t port) {
+  if (port >= 'a' && port <= 'h') return port - 'a';
+  if (port >= 'A' && port <= 'H') return port - 'A';
+  return port >= 1 && port <= 8 ? port - 1 : port;
+}
+
+// Outputs report to the simulator so mechanisms (e.g. a claw in sim/robot-mechanisms.json) can act on them
 class DigitalOut {
-  bool value_;
+  int32_t port_;
 
  public:
-  explicit DigitalOut(uint8_t port, bool init_state = LOW) : value_(init_state) { (void)port; }
-  int32_t set_value(bool value) { value_ = value; return 1; }
-  bool get_value() const { return value_; }
+  explicit DigitalOut(uint8_t port, bool init_state = LOW) : port_(simPortIndex(port)) { rwsim::digitalOutSet(port_, init_state); }
+  int32_t set_value(bool value) { rwsim::digitalOutSet(port_, value); return 1; }
+  bool get_value() const { return rwsim::digitalOutGet(port_); }
 };
 
 class DigitalIn {
@@ -464,17 +472,20 @@ class AnalogIn {
 };
 
 class Pneumatics {
-  bool extended_;
+  int32_t port_;
+  bool extended_is_low_;
 
  public:
-  explicit Pneumatics(uint8_t port, bool start_extended, bool extended_is_low = false) : extended_(start_extended) {
-    (void)port;
-    (void)extended_is_low;
+  explicit Pneumatics(uint8_t port, bool start_extended, bool extended_is_low = false)
+      : port_(simPortIndex(port)), extended_is_low_(extended_is_low) {
+    set(start_extended);
   }
-  int32_t extend() { extended_ = true; return 1; }
-  int32_t retract() { extended_ = false; return 1; }
-  int32_t toggle() { extended_ = !extended_; return 1; }
-  bool is_extended() const { return extended_; }
+  // The simulator sees the wire level, like the robot
+  void set(bool extended) { rwsim::digitalOutSet(port_, extended != extended_is_low_); }
+  int32_t extend() { set(true); return 1; }
+  int32_t retract() { set(false); return 1; }
+  int32_t toggle() { set(!is_extended()); return 1; }
+  bool is_extended() const { return rwsim::digitalOutGet(port_) != extended_is_low_; }
 };
 }  // namespace adi
 // PROS 3 names, which PROS 4 still takes

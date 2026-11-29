@@ -1,0 +1,63 @@
+{
+  "ports_note": "Motor ports are VEX port numbers (PORT2 = 2): the first motor of the motor_group. The claw port is the 3-wire letter.",
+  "note": "How the simulator turns this robot's mechanism code into physical actions. Ports and devices come from custom/src/robot-config.cpp; sizes and ratios are ESTIMATED from the values used in custom/src/autonomous.cpp. Measure the real robot and correct them here.",
+  "robot": {
+    "length": 12.625,
+    "width": 12.625,
+    "height": 14,
+    "size_note": "12.625 in comes from the comment in southSkillsPart2(). Width assumed square. Height estimated.",
+    "shape_note": "Rectangles in the robot's frame (x = right, y = forward, inches). The back has a notch so a Goal can slide under the claw, like the aligner the routes back into.",
+    "shape": [
+      {
+        "x0": -6.31,
+        "y0": -4.2,
+        "x1": 6.31,
+        "y1": 6.31
+      },
+      {
+        "x0": -6.31,
+        "y0": -6.31,
+        "x1": -3.05,
+        "y1": -4.2
+      },
+      {
+        "x0": 3.05,
+        "y0": -6.31,
+        "x1": 6.31,
+        "y1": -4.2
+      }
+    ]
+  },
+  "drive": {
+    "inches_per_motor_rev": 5.08,
+    "note": "How far the real robot moves per drive motor turn. The code says wheel_distance_in = 7.47, but the comment in southSkillsPart2() measures about 0.68 real inches per driveTo inch, so 7.47 x 0.68 = 5.08. The simulated robot moves this far; the code still uses its own number, like on the field. Remove this once wheel_distance_in is fixed."
+  },
+  "lift": {
+    "name": "cascade",
+    "port": 2,
+    "inches_per_deg": 0.0082,
+    "max_height": 22,
+    "estimate_note": "Fitted so the routes' release heights clear what they score on: 525 deg puts a Pin just over a 3.25 in Alliance Goal, 900 clears a Goal holding one Pin, and 1700 clears a Goal with a Pin + Cup + Pin. 400 deg clears the 3.25 in Loader opening."
+  },
+  "claw": {
+    "name": "claw_piston",
+    "port": "B",
+    "open_when": true,
+    "x": 0,
+    "y": -7.6,
+    "reach": 2.6,
+    "grip_height": 2,
+    "place_tolerance": 1.2,
+    "starts_holding_preload": true,
+    "note": "On the back of the robot (the routes back into Goals and Loaders to grab and score). claw_piston.set(true) opens it, set(false) grabs. y = -7.6 puts the claw within 1.2 in of a Goal's center both right after the routes ram the aligner into it and after they drive 1.5 in forward."
+  },
+  "toggle_roller": {
+    "name": "toggle",
+    "port": 3,
+    "side": "front",
+    "reach": 5,
+    "max_angle_off_deg": 35,
+    "toggle_deg_per_motor_deg": -0.1667,
+    "note": "Estimated: 2 motor revolutions in reverse turn the field Toggle one face (120 deg), so two toggle.spinFor(reverse, 2, rev) calls turn a red-side Toggle from yellow to red, as the comment in southSkillsPart2() says."
+  }
+}

@@ -210,7 +210,7 @@ void runPreAutonomous() {
   // Autonomous routines for the selector, in the order they appear on the Brain screen
   //addAuton("Left 3 Pin", southAuton);
   addAuton("Side for South", southSideAuto); 
-  //addAuton("Skills for South", southSkills); 
+  addAuton("Skills for South", southSkills); 
   //addAuton("Odom Test", exampleAuton2);
   //addAuton("Red Goal Rush", redGoalRush);
   //addAuton("Async Example", asyncExample);
@@ -218,4 +218,7 @@ void runPreAutonomous() {
   //addAuton("Profiled Example", profiledExample);
   //addAuton("Drive Calibration", calibrateDrive);  // For the simulator (see the docs: Simulator > Calibrating)
   startAutonSelector();
+
+
+  // Imma also enable MCL when we get back
 }

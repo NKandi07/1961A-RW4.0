@@ -7,6 +7,7 @@
 // waiting, the clock jumps to the earliest wake-up and the physics catches up in 1 msec steps.
 #include "sim-hooks.h"
 #include "sim-engine.h"
+#include "game-sim.h"
 
 #include <algorithm>
 #include <atomic>
@@ -54,7 +55,9 @@ std::atomic<long> progress{0};
 // ============================================================================
 struct MotorState {
   double free_rpm = 200;
-  int mode = 0;               // 0 = stopped, 1 = voltage, 2 = percent velocity
+  int mode = 0;               // 0 = stopped, 1 = voltage, 2 = percent velocity, 3 = position target
+  double target_deg = 0, command_max = 50;  // Position target and its top speed (percent)
+  bool at_target = true;
   double command = 0;         // Volts or percent
   double velocity_setting = 50;
   int stopping = 0;           // Default brake mode for stop(): 0 coast, 1 brake, 2 hold
@@ -109,6 +112,13 @@ long hist_count = 0;
 
 bool comp_enabled = false, comp_auton = false;
 
+// 3-wire digital outputs (pistons)
+std::map<int32_t, bool>& digitalOuts() { static std::map<int32_t, bool> m; return m; }
+
+// Mechanisms from sim/robot-mechanisms.json (game-sim.h): where their motors started
+game::MechPorts mech_ports;
+double lift_raw_start = 0, roller_raw_start = 0;
+
 // Field obstacles for distance sensor rays
 struct Circle { double x, y, r; };
 struct Box { double x0, y0, x1, y1; };
@@ -116,7 +126,7 @@ std::vector<Circle> circles;
 std::vector<Box> boxes;
 
 // Recording
-struct Sample { double t, tx, ty, th, bx, by, bh, raw_x, raw_y, raw_h; bool moving, mcl; double mx, my, lv, rv; };
+struct Sample { double t, tx, ty, th, bx, by, bh, raw_x, raw_y, raw_h; bool moving, mcl; double mx, my, lv, rv, lift; bool claw; };
 std::vector<Sample> samples;
 bool recording = false;
 
@@ -138,6 +148,7 @@ double castRay(double sx, double sy, double bx, double by) {
   double best = 1e9;
   if (std::fabs(bx) > 1e-9) best = std::min(best, ((bx > 0 ? half : -half) - sx) / bx);
   if (std::fabs(by) > 1e-9) best = std::min(best, ((by > 0 ? half : -half) - sy) / by);
+  if (game::active()) return game::castRay(sx, sy, bx, by, best);
   for (const Circle& c : circles) {
     double fx = sx - c.x, fy = sy - c.y;
     double b = fx * bx + fy * by, cc = fx * fx + fy * fy - c.r * c.r;
@@ -185,7 +196,14 @@ void physicsStep(double dt) {
   for (auto& entry : motors()) {
     MotorState& m = entry.second;
     if (m.drive) continue;
-    double target = m.mode == 1 ? m.command / 12.0 * m.free_rpm : (m.mode == 2 ? m.command / 100.0 * m.free_rpm : 0);
+    if (m.mode == 3) {
+      // Position target (spinToPosition/spinFor): like the motor's own controller, run toward the
+      // target at up to the set velocity, slow down near it, then hold
+      double error = m.target_deg - (m.raw_deg - m.zero_deg);
+      if (std::fabs(error) < 2) { m.mode = 0; m.stop_mode = 2; m.at_target = true; }
+      else m.command = (error > 0 ? 1 : -1) * std::fmin(m.command_max, std::fabs(error) * 0.5 + 5);
+    }
+    double target = m.mode == 1 ? m.command / 12.0 * m.free_rpm : ((m.mode == 2 || m.mode == 3) ? m.command / 100.0 * m.free_rpm : 0);
     double tau = (m.mode == 0 && m.stop_mode == 0) ? 0.4 : 0.05;
     m.rpm += (target - m.rpm) * (1 - std::exp(-dt / tau));
     m.raw_deg += m.rpm * 6.0 * dt;
@@ -234,17 +252,34 @@ void physicsStep(double dt) {
   double dx = (v * std::sin(avg) + lateral * std::cos(avg)) * dt;
   double dy = (v * std::cos(avg) - lateral * std::sin(avg)) * dt;
 
-  // Walls: the robot stops at the perimeter but its wheels keep spinning (encoders keep counting)
-  double limit = world.field_half_in - robot.robot_size_in / 2.0;
-  double new_x = std::max(-limit, std::min(limit, true_x + dx));
-  double new_y = std::max(-limit, std::min(limit, true_y + dy));
+  // Walls and Field Elements: the robot stops against them but its wheels keep spinning
+  // (encoders keep counting)
+  double delta_heading = w * dt;
+  double new_x, new_y;
+  if (game::active()) {
+    new_x = true_x + dx;
+    new_y = true_y + dy;
+    game::resolveRobot(new_x, new_y, true_heading + delta_heading);
+  } else {
+    double limit = world.field_half_in - robot.robot_size_in / 2.0;
+    new_x = std::max(-limit, std::min(limit, true_x + dx));
+    new_y = std::max(-limit, std::min(limit, true_y + dy));
+  }
   dx = new_x - true_x;
   dy = new_y - true_y;
   true_x = new_x;
   true_y = new_y;
-  double delta_heading = w * dt;
   true_heading += delta_heading;
   turn_rate = w;
+
+  // Mechanisms, Scoring Objects, Loaders and Toggles
+  if (game::active()) {
+    game::MechInputs in;
+    if (mech_ports.lift_port >= 0) in.lift_motor_deg = motors()[mech_ports.lift_port].raw_deg - lift_raw_start;
+    if (mech_ports.roller_port >= 0) in.roller_motor_deg = motors()[mech_ports.roller_port].raw_deg - roller_raw_start;
+    if (mech_ports.claw_port >= 0) in.claw_open = digitalOutGet(mech_ports.claw_port) == mech_ports.claw_open_when;
+    game::step(now_ms, true_x, true_y, true_heading, in);
+  }
 
   // Drive encoders measure the wheels, not the robot
   if (corner_ports.size() == 4) {
@@ -364,7 +399,10 @@ void recordSample() {
   s.my = frame_y - mcl_raw_x * std::sin(turn) + mcl_raw_y * std::cos(turn);
   s.lv = sideVolts(robot.left_ports);
   s.rv = sideVolts(robot.right_ports);
+  s.lift = game::active() ? game::liftHeight() : 0;
+  s.claw = game::active() ? game::clawClosed() : false;
   samples.push_back(s);
+  if (game::active()) game::recordSample((int)samples.size() - 1, s.t);
 }
 
 std::string fmt(double value) { char buf[32]; std::snprintf(buf, sizeof(buf), "%.2f", value); return buf; }
@@ -486,6 +524,16 @@ bool threadRunning(int32_t id) {
 void motorRegister(int32_t port, double free_rpm) { if (free_rpm > 0) motors()[port].free_rpm = free_rpm; }
 void motorVoltage(int32_t port, double volts) { MotorState& m = motors()[port]; m.mode = 1; m.command = std::max(-12.0, std::min(12.0, volts)); }
 void motorPercent(int32_t port, double percent) { MotorState& m = motors()[port]; m.mode = 2; m.command = std::max(-100.0, std::min(100.0, percent)); }
+void motorSpinTo(int32_t port, double target_deg, double max_percent) {
+  MotorState& m = motors()[port];
+  m.mode = 3;
+  m.target_deg = target_deg;
+  m.command_max = std::max(1.0, std::min(100.0, std::fabs(max_percent)));
+  m.command = 0;
+  m.stop_mode = 2;
+  m.at_target = false;
+}
+bool motorAtTarget(int32_t port) { MotorState& m = motors()[port]; return m.mode != 3 || m.at_target; }
 void motorStop(int32_t port, int brake_mode) { MotorState& m = motors()[port]; m.mode = 0; m.command = 0; m.stop_mode = brake_mode < 0 ? m.stopping : brake_mode; }
 void motorSetStopping(int32_t port, int brake_mode) { motors()[port].stopping = brake_mode; }
 void motorSetVelocity(int32_t port, double percent) { motors()[port].velocity_setting = percent; }
@@ -521,6 +569,9 @@ double rotationSensorRpm(int32_t port) { return trackers()[port].rpm; }
 
 double distanceMm(int32_t port) { auto it = distances().find(port); return it == distances().end() ? 9999 : it->second.mm; }
 uint32_t distanceTimestamp(int32_t port) { auto it = distances().find(port); return it == distances().end() ? 0 : it->second.stamp; }
+
+void digitalOutSet(int32_t port, bool value) { digitalOuts()[port] = value; }
+bool digitalOutGet(int32_t port) { auto it = digitalOuts().find(port); return it != digitalOuts().end() && it->second; }
 
 bool competitionEnabled() { return comp_enabled; }
 bool competitionAutonomous() { return comp_auton; }
@@ -577,7 +628,14 @@ void setup(const RobotSetup& robot_setup, const WorldSetup& world_setup, const B
     d.mounted = true;
     d.next_sample = (mount.port % 4) * 8;  // Sensors don't all update on the same msec
   }
-  if (world.override_field) {
+  if (game::active()) {
+    // The full Override game world (sim/game-sim.cpp) replaces the simple obstacles below
+    world.field_half_in = game::fieldHalf();
+    mech_ports = game::mechPorts();
+    if (mech_ports.lift_port >= 0) lift_raw_start = motors()[mech_ports.lift_port].raw_deg;
+    if (mech_ports.roller_port >= 0) roller_raw_start = motors()[mech_ports.roller_port].raw_deg;
+    game::start(true_x, true_y, true_heading);
+  } else if (world.override_field) {
     // Override (2026-27): 9 goals, corner loaders on the red (left) and blue (right) walls,
     // and Cup+Pin stacks along every wall
     circles.push_back({0, 0, 2.8});
@@ -654,9 +712,12 @@ void startRecording(const std::string& name, const std::string& viewer, const st
     const Sample& s = samples[i];
     data << (i ? "," : "") << "[" << fmt(s.t) << "," << fmt(s.tx) << "," << fmt(s.ty) << "," << fmt(s.th) << ","
          << fmt(s.bx) << "," << fmt(s.by) << "," << fmt(s.bh) << "," << (s.moving ? 1 : 0) << ","
-         << (s.mcl ? 1 : 0) << "," << fmt(s.mx) << "," << fmt(s.my) << "," << fmt(s.lv) << "," << fmt(s.rv) << "]";
+         << (s.mcl ? 1 : 0) << "," << fmt(s.mx) << "," << fmt(s.my) << "," << fmt(s.lv) << "," << fmt(s.rv) << ","
+         << fmt(s.lift) << "," << (s.claw ? 1 : 0) << "]";
   }
-  data << "]}";
+  data << "]";
+  if (game::active()) data << ",\"game\":" << game::replayJson();
+  data << "}";
 
   bool wrote = false;
   std::ifstream in(viewer_path);
@@ -679,6 +740,7 @@ void startRecording(const std::string& name, const std::string& viewer, const st
     std::printf("  RW's own numbers   x_pos %.2f  y_pos %.2f  heading %.2f\n", last.raw_x, last.raw_y, last.raw_h);
     std::printf("  Largest position error during the run: %.2f in at %.2f s\n", max_error, max_error_t);
   }
+  if (game::active()) std::printf("%s", game::scoreSummary().c_str());
   if (wrote) std::printf("  Replay: %s\n", output_path.c_str());
   else std::printf("  Could not write the replay (viewer %s, output %s)\n", viewer_path.c_str(), output_path.c_str());
   std::fflush(stdout);

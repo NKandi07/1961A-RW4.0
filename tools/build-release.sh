@@ -27,7 +27,7 @@ repo_only() {
 team_file() {
   case $1 in
     .vscode/tasks.json) return 1 ;;
-    custom/* | .vscode/* | tools/rw-files.txt) return 0 ;;
+    custom/* | .vscode/* | tools/rw-files.txt | sim/robot-mechanisms.json | sim/routes.json) return 0 ;;
   esac
   return 1
 }

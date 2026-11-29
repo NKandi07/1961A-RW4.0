@@ -10,11 +10,15 @@
 #include "../custom/include/user.h"
 #endif
 #include "sim-engine.h"
+#include "game-sim.h"
+#include "json-lite.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <string>
 
 #ifndef RW_SIM_PROS
@@ -61,6 +65,12 @@ struct Options {
   rwsim::WorldSetup world;
   double robot_size = 15;
   bool list = false;
+  // The Override game (sim/game-sim.cpp)
+  rwsim::game::Config game;
+  bool game_enabled = true;
+  std::string routes = "sim/routes.json";
+  // Which options were given, so sim/routes.json doesn't override them
+  bool set_start = false, set_time = false, set_mode = false, set_alliance = false, set_size = false;
 };
 
 void usage() {
@@ -73,8 +83,14 @@ void usage() {
     "  --walls                Empty field (no Override goals, loaders, or stacks)\n"
     "  --size INCHES          Robot size for wall collisions (default 15)\n"
     "  --seed N               Random seed for slip and noise\n"
+    "  --mode match|skills    Head-to-Head Autonomous Period (15 s) or a Skills run (60 s, Skills field setup)\n"
+    "  --alliance red|blue    Alliance color in match mode (default red)\n"
+    "  --no-game              No Scoring Objects, mechanisms or scoring (obstacle-only Override field)\n"
+    "  --field FILE           Field data (default sim/field/override.json)\n"
+    "  --mechanisms FILE      Robot mechanisms (default sim/robot-mechanisms.json)\n"
+    "  --routes FILE          Per-auton start, mode and Match Loads (default sim/routes.json)\n"
     "  --profile FILE         Robot profile from fit-profile (default sim/robot-profile.txt if it exists)\n"
-    "  --no-profile           Ignore the robot profile and use the default robot\n"
+    "  --no-profile          Ignore the robot profile and use the default robot\n"
     "  --out FILE             Where to write the replay\n");
 }
 
@@ -91,11 +107,17 @@ Options parse(int argc, char** argv) {
       return argv[++i];
     };
     if (arg == "--list") opt.list = true;
-    else if (arg == "--start") { if (!parseStart(next("--start"), opt.world)) { std::fprintf(stderr, "--start needs X,Y,HEADING\n"); std::exit(1); } }
-    else if (arg == "--time") opt.world.time_limit_s = std::atof(next("--time"));
+    else if (arg == "--start") { if (!parseStart(next("--start"), opt.world)) { std::fprintf(stderr, "--start needs X,Y,HEADING\n"); std::exit(1); } opt.set_start = true; }
+    else if (arg == "--time") { opt.world.time_limit_s = std::atof(next("--time")); opt.set_time = true; }
+    else if (arg == "--mode") { opt.game.mode = next("--mode"); opt.set_mode = true; }
+    else if (arg == "--alliance") { opt.game.alliance = next("--alliance"); opt.set_alliance = true; }
+    else if (arg == "--no-game") opt.game_enabled = false;
+    else if (arg == "--field") opt.game.field_path = next("--field");
+    else if (arg == "--mechanisms") opt.game.mechanisms_path = next("--mechanisms");
+    else if (arg == "--routes") opt.routes = next("--routes");
     else if (arg == "--ideal") opt.world.realistic = false;
     else if (arg == "--walls") opt.world.override_field = false;
-    else if (arg == "--size") opt.robot_size = std::atof(next("--size"));
+    else if (arg == "--size") { opt.robot_size = std::atof(next("--size")); opt.set_size = true; }
     else if (arg == "--seed") opt.world.seed = (unsigned)std::atoi(next("--seed"));
     else if (arg == "--out") opt.output = next("--out");
     else if (arg == "--profile") opt.profile = next("--profile");
@@ -112,6 +134,32 @@ std::string fileName(const std::string& name) {
   std::string out;
   for (char c : name) out += (std::isalnum((unsigned char)c) ? c : '-');
   return out.empty() ? "auton" : out;
+}
+
+// Start pose, mode and time saved for this auton in sim/routes.json
+void applyRoute(const std::string& name, Options& opt) {
+  rwsim::json::Value routes;
+  std::string err;
+  std::FILE* exists = std::fopen(opt.routes.c_str(), "r");
+  if (!exists) return;
+  std::fclose(exists);
+  if (!rwsim::json::loadFile(opt.routes, routes, err)) { std::fprintf(stderr, "Ignoring %s: %s\n", opt.routes.c_str(), err.c_str()); return; }
+  const rwsim::json::Value& r = routes[name];
+  if (!r.isObject()) return;
+  // "start": { "x": ..., "y": ..., "heading": ... } (or [x, y, heading])
+  const rwsim::json::Value& start = r["start"];
+  if (!opt.set_start && start.isObject()) {
+    opt.world.start_x = start["x"].num(opt.world.start_x);
+    opt.world.start_y = start["y"].num(opt.world.start_y);
+    opt.world.start_heading_deg = start["heading"].num(opt.world.start_heading_deg);
+  } else if (!opt.set_start && start.size() == 3) {
+    opt.world.start_x = start[0].num();
+    opt.world.start_y = start[1].num();
+    opt.world.start_heading_deg = start[2].num();
+  }
+  if (!opt.set_mode && r.has("mode")) opt.game.mode = r["mode"].str();
+  if (!opt.set_alliance && r.has("alliance")) opt.game.alliance = r["alliance"].str();
+  if (!opt.set_time && r.has("time")) { opt.world.time_limit_s = r["time"].num(); opt.set_time = true; }
 }
 
 }  // namespace
@@ -156,6 +204,28 @@ int main(int argc, char** argv) {
   belief.mcl_running = &mcl_running;
   belief.mcl_x = &mcl_x;
   belief.mcl_y = &mcl_y;
+
+  // The Override game: Scoring Objects, mechanisms and scoring (sim/game-sim.cpp)
+  if (!opt.auton.empty()) applyRoute(opt.auton, opt);
+  if (opt.game.mode != "match" && opt.game.mode != "skills") { std::fprintf(stderr, "--mode must be match or skills\n"); std::exit(1); }
+  if (opt.game.alliance != "red" && opt.game.alliance != "blue") { std::fprintf(stderr, "--alliance must be red or blue\n"); std::exit(1); }
+  if (opt.game.mode == "skills" && !opt.set_time) opt.world.time_limit_s = 60;
+  bool game_on = opt.game_enabled && opt.world.override_field && !opt.list;
+  if (game_on && !std::ifstream(opt.game.field_path)) {
+    std::printf("No %s, so the field has walls and obstacles but no Scoring Objects or scoring\n", opt.game.field_path.c_str());
+    game_on = false;
+  }
+  if (game_on) {
+    std::string err;
+    if (!rwsim::game::load(opt.game, err)) { std::fprintf(stderr, "Can't load the Override game: %s\n", err.c_str()); std::exit(1); }
+    if (!opt.set_size) robot.robot_size_in = std::max(rwsim::game::robotLength(), rwsim::game::robotWidth());
+    // How far the real robot moves per drive motor turn, if it differs from wheel_distance_in
+    if (rwsim::game::driveInchesPerRev() > 0) {
+      robot.inches_per_motor_rev = rwsim::game::driveInchesPerRev();
+      std::printf("Drive: the robot moves %.2f in per motor turn (sim/robot-mechanisms.json); the code's wheel_distance_in is %.2f\n",
+                  robot.inches_per_motor_rev, wheel_distance_in);
+    }
+  }
   rwsim::setup(robot, opt.world, belief);
 
   // Pre-autonomous: runPreAutonomous() calibrates the IMU and starts odometry and the selector
@@ -206,6 +276,8 @@ int main(int argc, char** argv) {
               opt.world.realistic ? "realistic" : "ideal", opt.world.override_field ? "Override" : "empty",
               opt.world.time_limit_s);
   std::printf("Robot: %s, %s\n", drive_type.c_str(), from_profile ? ("fitted profile " + opt.profile).c_str() : "default drive (no robot profile)");
+  if (game_on) std::printf("Game: %s, %s Alliance, mechanisms from %s\n", opt.game.mode == "skills" ? "Skills run" : "Head-to-Head Autonomous Period",
+                           opt.game.mode == "skills" ? "red" : opt.game.alliance.c_str(), opt.game.mechanisms_path.c_str());
   std::fflush(stdout);
 
   rwsim::startRecording(name, opt.viewer, output);

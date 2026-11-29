@@ -1,0 +1,711 @@
+// Route Lab: the page. Routes live in the artifact's database (one document per route), so they
+// are there on any device and Claude can bring them back into custom/src/autonomous.cpp.
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const state = {
+    robot: null, field: null, seeds: [], routes: [], currentId: null, draft: null, dirty: false, saving: false,
+    db: null, readOnly: false, overrides: { settings: {}, mechanisms: {} }, overridesText: '', shared: '',
+    lastRun: null, prevRun: null, playing: false, simTime: 0, lastTs: 0, running: false, picking: false, store: 'db',
+  };
+  let viewer;
+
+  // ---------------------------------------------------------------------------
+  // Helpers
+  // ---------------------------------------------------------------------------
+  const fmt = (v, d = 1) => (Math.round(v * 10 ** d) / 10 ** d).toFixed(d);
+  const slug = s => (s || 'route').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'route';
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  function deepMerge(base, extra) {
+    if (!extra || typeof extra !== 'object' || Array.isArray(extra)) return extra === undefined ? base : extra;
+    const out = Array.isArray(base) ? base.slice() : Object.assign({}, base);
+    for (const [k, v] of Object.entries(extra)) out[k] = (v && typeof v === 'object' && !Array.isArray(v) && base && typeof base[k] === 'object') ? deepMerge(base[k], v) : v;
+    return out;
+  }
+  const robotForRuns = () => {
+    const r = deepMerge(state.robot, { settings: state.overrides.settings || {}, mechanisms: state.overrides.mechanisms || {} });
+    return r;
+  };
+  function setStatus(text, kind) { const s = $('saveStatus'); s.textContent = text; s.dataset.kind = kind || ''; }
+  function toast(text) { const t = $('toast'); t.textContent = text; t.hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, 2600); }
+  async function copy(text, done) {
+    try { await navigator.clipboard.writeText(text); toast(done); }
+    catch (e) { const ta = $('copyFallback'); ta.hidden = false; ta.value = text; ta.select(); toast('Select and copy the highlighted text'); }
+  }
+  function local(key, value) {
+    try { if (value === undefined) return JSON.parse(localStorage.getItem('route-lab:' + key)); localStorage.setItem('route-lab:' + key, JSON.stringify(value)); } catch (e) { return null; }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Storage: the artifact database, or this browser only when it isn't available
+  // ---------------------------------------------------------------------------
+  const store = {
+    async init() {
+      let db = null;
+      try { db = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { db = null; }
+      if (!db) {
+        state.store = 'local';
+        $('storeNote').hidden = false;
+        state.routes = local('routes') || [];
+        const cfg = local('config') || {};
+        state.overridesText = cfg.overrides || ''; state.shared = cfg.shared || '';
+        applyOverridesText(state.overridesText, false);
+        renderRoutes(); pickInitial();
+        return;
+      }
+      state.db = db;
+      const timer = setTimeout(() => { if (!state.routesLoaded) setStatus('Can\'t reach saved routes yet', 'warn'); }, 10000);
+      db.collection('routes').onSnapshot(snap => {
+        clearTimeout(timer);
+        state.routesLoaded = true;
+        state.routes = snap.docs.filter(d => d.exists).map(d => Object.assign({ id: d.id }, d.data()));
+        state.routes.sort((a, b) => (a.order ?? 999) - (b.order ?? 999) || String(a.name).localeCompare(String(b.name)));
+        // Someone else changed the open route and there are no local edits: take theirs
+        const cur = state.routes.find(r => r.id === state.currentId);
+        if (cur && !state.dirty && state.draft && cur.updatedAt !== state.draft.updatedAt) loadDraft(cur);
+        renderRoutes();
+        if (!state.currentId) pickInitial();
+        if (!snap.metadata.fromCache) $('emptyState').hidden = state.routes.length > 0;
+      }, err => { clearTimeout(timer); setStatus('Saved routes are unavailable (' + err.code + ')', 'warn'); });
+      db.doc('config/robot').onSnapshot(snap => {
+        const d = snap.exists ? snap.data() : {};
+        if (!state.overridesDirty) { state.overridesText = d.overrides || ''; $('overrides').value = state.overridesText; applyOverridesText(state.overridesText, false); }
+      }, () => {});
+      db.doc('config/shared').onSnapshot(snap => {
+        const d = snap.exists ? snap.data() : {};
+        if (!state.sharedDirty) { state.shared = d.code || ''; $('sharedCode').value = state.shared; }
+      }, () => {});
+    },
+    async saveRoute(route) {
+      if (state.store === 'local') {
+        const i = state.routes.findIndex(r => r.id === route.id);
+        if (i >= 0) state.routes[i] = route; else state.routes.push(route);
+        local('routes', state.routes);
+        return;
+      }
+      await state.db.doc('routes/' + route.id).set(route);
+    },
+    async deleteRoute(id) {
+      if (state.store === 'local') { state.routes = state.routes.filter(r => r.id !== id); local('routes', state.routes); return; }
+      await state.db.doc('routes/' + id).delete();
+    },
+    async saveConfig(key, data) {
+      if (state.store === 'local') { const cfg = local('config') || {}; Object.assign(cfg, key === 'robot' ? { overrides: data.overrides } : { shared: data.code }); local('config', cfg); return; }
+      await state.db.doc('config/' + key).set(data);
+    },
+  };
+
+  // ---------------------------------------------------------------------------
+  // Routes list and the open route
+  // ---------------------------------------------------------------------------
+  function renderRoutes() {
+    const list = $('routeList'), pick = $('routePick');
+    list.replaceChildren(); pick.replaceChildren();
+    for (const r of state.routes) {
+      const b = el('button', 'route' + (r.id === state.currentId ? ' active' : ''));
+      b.type = 'button';
+      b.append(el('span', 'route-name', r.name || 'Untitled route'));
+      const meta = el('span', 'route-meta', (r.mode === 'skills' ? 'Skills' : (r.alliance || 'red') + ' match') + ' · ' + (r.entry || '?') + '()');
+      b.append(meta);
+      if (r.lastScore !== undefined) b.append(el('span', 'route-score', r.lastScore));
+      b.addEventListener('click', () => openRoute(r.id));
+      list.append(b);
+      const o = el('option', null, r.name || 'Untitled route'); o.value = r.id; pick.append(o);
+    }
+    pick.value = state.currentId || '';
+    $('emptyState').hidden = state.routes.length > 0;
+  }
+  function pickInitial() {
+    const last = local('current');
+    const r = state.routes.find(x => x.id === last) || state.routes[0];
+    if (r) openRoute(r.id);
+    else viewer.setPreview(null);
+  }
+  async function openRoute(id) {
+    if (state.dirty) await saveNow();
+    const r = state.routes.find(x => x.id === id);
+    if (!r) return;
+    state.currentId = id;
+    local('current', id);
+    loadDraft(r);
+    state.prevRun = null; state.lastRun = null;
+    viewer.clearRun(); viewer.setGhost(null);
+    setPlayback(null);
+    renderRoutes();
+    $('resultsBody').hidden = true; $('resultsEmpty').hidden = false;
+  }
+  function loadDraft(r) {
+    state.draft = JSON.parse(JSON.stringify(r));
+    state.dirty = false;
+    $('routeName').value = r.name || '';
+    $('routeMode').value = r.mode || 'match';
+    $('routeAlliance').value = r.alliance || 'red';
+    $('allianceWrap').hidden = (r.mode || 'match') === 'skills';
+    $('startX').value = r.start ? r.start.x : -35;
+    $('startY').value = r.start ? r.start.y : -60;
+    $('startH').value = r.start ? r.start.heading : 0;
+    $('code').value = r.code || '';
+    refreshEntryChoices();
+    $('routeEntry').value = r.entry || '';
+    renderHistory();
+    updateGutter();
+    clearErrors();
+    previewStart();
+    setStatus(state.readOnly ? 'View only' : 'Saved', '');
+  }
+  function readForm() {
+    const d = state.draft;
+    if (!d) return;
+    d.name = $('routeName').value.trim() || 'Untitled route';
+    d.mode = $('routeMode').value;
+    d.alliance = $('routeAlliance').value;
+    d.start = { x: +$('startX').value || 0, y: +$('startY').value || 0, heading: +$('startH').value || 0 };
+    d.code = $('code').value;
+    d.entry = $('routeEntry').value || d.entry;
+  }
+  function refreshEntryChoices() {
+    const sel = $('routeEntry');
+    const funcs = window.RWTranslate.splitFunctions($('code').value).map(f => f.name);
+    const cur = sel.value || (state.draft && state.draft.entry);
+    sel.replaceChildren();
+    for (const f of funcs) { const o = el('option', null, f + '()'); o.value = f; sel.append(o); }
+    if (!funcs.length) { const o = el('option', null, 'no functions yet'); o.value = ''; sel.append(o); }
+    sel.value = funcs.includes(cur) ? cur : (funcs[funcs.length - 1] || '');
+  }
+  function previewStart() {
+    const d = state.draft;
+    if (!d) return;
+    viewer.setPreview({ x: +$('startX').value, y: +$('startY').value, heading: +$('startH').value, mode: $('routeMode').value });
+  }
+
+  // Autosave: one write at a time, a moment after typing stops
+  let saveTimer = null;
+  function changed() {
+    if (!state.draft) return;
+    state.dirty = true;
+    setStatus('Editing…', '');
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNow, 1200);
+  }
+  async function saveNow() {
+    clearTimeout(saveTimer);
+    if (!state.dirty || !state.draft || state.readOnly) return;
+    if (state.saving) { saveTimer = setTimeout(saveNow, 400); return; }
+    readForm();
+    const d = state.draft;
+    const before = state.routes.find(r => r.id === d.id);
+    d.updatedAt = new Date().toISOString();
+    // Keep earlier versions of the code (up to 20), at most one every 2 minutes
+    d.history = Array.isArray(d.history) ? d.history : [];
+    const lastH = d.history[d.history.length - 1];
+    if (before && before.code && before.code !== d.code && (!lastH || Date.parse(d.updatedAt) - Date.parse(lastH.at) > 120000)) {
+      d.history.push({ at: before.updatedAt || d.updatedAt, code: before.code });
+      while (d.history.length > 20) d.history.shift();
+    }
+    state.saving = true; state.dirty = false;
+    setStatus('Saving…', '');
+    try {
+      await store.saveRoute(JSON.parse(JSON.stringify(d)));
+      setStatus(state.store === 'local' ? 'Saved in this browser' : 'Saved', 'good');
+      renderHistory();
+    } catch (e) {
+      state.dirty = true;
+      if (e && e.code === 'invalid_argument') { state.readOnly = true; setStatus('View only: you can run routes but not save them', 'warn'); }
+      else setStatus('Not saved: ' + (e && e.message ? e.message : 'try again'), 'warn');
+    } finally { state.saving = false; }
+  }
+  function renderHistory() {
+    const sel = $('history');
+    sel.replaceChildren();
+    const o0 = el('option', null, 'Earlier versions'); o0.value = ''; sel.append(o0);
+    const h = (state.draft && state.draft.history) || [];
+    h.slice().reverse().forEach((v, i) => {
+      const o = el('option', null, new Date(v.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
+      o.value = String(h.length - 1 - i);
+      sel.append(o);
+    });
+    sel.disabled = h.length === 0;
+  }
+
+  async function newRoute(from) {
+    const base = from || { name: 'New route', entry: 'newRoute', mode: 'match', alliance: 'red', start: { x: -35, y: -60, heading: 0 },
+      code: 'void newRoute() {\n  // Your route: driveTo, turnToAngle, moveToPoint, cascade.spinToPosition, claw_piston.set, wait...\n  driveTo(24, 2000);\n  turnToAngle(90, 1500);\n}\n' };
+    let id = slug(base.name);
+    while (state.routes.some(r => r.id === id)) id = id.replace(/(-\d+)?$/, m => '-' + ((parseInt(m.slice(1)) || 1) + 1));
+    const r = Object.assign({}, JSON.parse(JSON.stringify(base)), { id, order: state.routes.length, updatedAt: new Date().toISOString(), history: [] });
+    if (from) r.name = base.name + ' (copy)';
+    try { await store.saveRoute(r); } catch (e) { toast('Couldn\'t create the route: ' + (e.message || e.code)); return; }
+    if (state.store === 'local') renderRoutes();
+    state.currentId = id;
+    setTimeout(() => openRoute(id), state.store === 'local' ? 0 : 250);
+  }
+  // ---------------------------------------------------------------------------
+  // Savefiles: one route as a .json file to download and open again later
+  // ---------------------------------------------------------------------------
+  function savefileText(d) {
+    const route = { name: d.name, entry: d.entry, code: d.code, mode: d.mode, alliance: d.alliance, start: d.start, history: d.history || [] };
+    return JSON.stringify({ routeLab: 1, savedAt: new Date().toISOString(), route }, null, 2) + '\n';
+  }
+  function showFallback(text, note) {
+    const ta = $('copyFallback'), n = $('copyFallbackNote');
+    n.textContent = note; n.hidden = false;
+    ta.value = text; ta.hidden = false; ta.focus(); ta.select();
+  }
+  async function downloadRoute() {
+    if (!state.draft) return;
+    readForm();
+    const d = state.draft;
+    const text = savefileText(d);
+    const filename = (d.name || 'route').replace(/[\\/:*?"<>|]+/g, ' ').trim() + ' - Route Lab.json';
+    if (state.downloads) {
+      try {
+        await state.downloads.save({ filename, data: text });
+        toast('Saved ' + filename);
+        return;
+      } catch (e) {
+        if (e && e.code === 'declined') return;
+        if (e && e.code === 'rate_limited') { toast('A save is already waiting for you to confirm'); return; }
+      }
+    }
+    // No downloads here: show the savefile's text to copy into a file instead
+    showFallback(text, `Downloading isn't available here. Copy this text into a file named "${filename}" to keep it.`);
+    try { await navigator.clipboard.writeText(text); toast('Copied the savefile text'); } catch (e) { /* the text is selected for copying */ }
+  }
+
+  let pendingImport = null;
+  function parseSavefile(text, filename) {
+    let obj = null;
+    try { obj = JSON.parse(text); } catch (e) { obj = null; }
+    if (obj && obj.route && typeof obj.route === 'object') obj = obj.route;
+    if (obj && typeof obj.code === 'string') {
+      const start = obj.start && typeof obj.start === 'object' ? obj.start : { x: -35, y: -60, heading: 0 };
+      return {
+        name: String(obj.name || filename || 'Opened route').slice(0, 120),
+        entry: typeof obj.entry === 'string' ? obj.entry : '',
+        code: obj.code,
+        mode: obj.mode === 'skills' ? 'skills' : 'match',
+        alliance: obj.alliance === 'blue' ? 'blue' : 'red',
+        start: { x: +start.x || 0, y: +start.y || 0, heading: +start.heading || 0 },
+        history: Array.isArray(obj.history) ? obj.history.filter(h => h && typeof h.code === 'string').slice(-20) : [],
+      };
+    }
+    // Plain route code (.cpp or .txt)
+    const funcs = window.RWTranslate.splitFunctions(text);
+    if (funcs.length) {
+      return { name: (filename || 'Opened route').replace(/\.(cpp|txt|json)$/i, ''), entry: funcs[funcs.length - 1].name, code: text,
+        mode: 'match', alliance: 'red', start: { x: -35, y: -60, heading: 0 }, history: [] };
+    }
+    return null;
+  }
+  async function openFile(file) {
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) { toast('That file is too big to be a Route Lab savefile'); return; }
+    const text = await file.text();
+    const route = parseSavefile(text, file.name);
+    if (!route) { toast('That file isn\'t a Route Lab savefile or route code'); return; }
+    if (!route.entry || !window.RWTranslate.splitFunctions(route.code).some(f => f.name === route.entry)) {
+      const funcs = window.RWTranslate.splitFunctions(route.code);
+      route.entry = funcs.length ? funcs[funcs.length - 1].name : '';
+    }
+    const existing = state.routes.find(r => (r.name || '').toLowerCase() === route.name.toLowerCase());
+    if (existing) {
+      pendingImport = { route, existing };
+      $('importName').textContent = existing.name;
+      $('importConfirm').hidden = false;
+      return;
+    }
+    await addImported(route, false);
+  }
+  async function addImported(route, replaceId) {
+    $('importConfirm').hidden = true;
+    if (state.dirty) await saveNow();
+    let id;
+    let doc;
+    if (replaceId) {
+      const old = state.routes.find(r => r.id === replaceId);
+      id = replaceId;
+      // Keep what was there as an earlier version
+      const history = route.history.length ? route.history.slice() : ((old && old.history) || []).slice();
+      if (old && old.code && old.code !== route.code) history.push({ at: old.updatedAt || new Date().toISOString(), code: old.code });
+      while (history.length > 20) history.shift();
+      doc = Object.assign({}, old || {}, route, { id, history, updatedAt: new Date().toISOString() });
+    } else {
+      let name = route.name;
+      if (state.routes.some(r => (r.name || '').toLowerCase() === name.toLowerCase())) name += ' (from file)';
+      id = slug(name);
+      while (state.routes.some(r => r.id === id)) id = id.replace(/(-\d+)?$/, m => '-' + ((parseInt(m.slice(1)) || 1) + 1));
+      doc = Object.assign({}, route, { id, name, order: state.routes.length, updatedAt: new Date().toISOString() });
+    }
+    try { await store.saveRoute(doc); }
+    catch (e) { toast('Couldn\'t add the route: ' + (e.message || e.code)); return; }
+    if (state.store === 'local') renderRoutes();
+    if (replaceId && state.currentId === id) loadDraft(doc);
+    state.currentId = id;
+    setTimeout(() => openRoute(id), state.store === 'local' ? 0 : 250);
+    toast('Opened ' + doc.name);
+  }
+
+  async function loadSeeds() {
+    for (const [i, s] of state.seeds.entries()) {
+      if (state.routes.some(r => r.id === s.id)) continue;
+      await store.saveRoute(Object.assign({}, s, { order: i, updatedAt: new Date().toISOString(), history: [] }));
+    }
+    if (state.store === 'local') { renderRoutes(); pickInitial(); }
+    toast('Added the routes from your code');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Editor
+  // ---------------------------------------------------------------------------
+  function updateGutter() {
+    const n = $('code').value.split('\n').length;
+    const g = $('gutter');
+    if (g.childElementCount !== n) {
+      const frag = document.createDocumentFragment();
+      for (let i = 1; i <= n; i++) frag.append(el('div', null, String(i)));
+      g.replaceChildren(frag);
+    }
+    g.scrollTop = $('code').scrollTop;
+  }
+  function clearErrors() { for (const d of $('gutter').children) d.classList.remove('err'); $('console').replaceChildren(); }
+  function markError(line) { const d = $('gutter').children[line - 1]; if (d) d.classList.add('err'); }
+  function consoleLine(text, kind) { const c = $('console'); const d = el('div', 'line ' + (kind || ''), text); c.append(d); c.scrollTop = c.scrollHeight; }
+
+  // ---------------------------------------------------------------------------
+  // Running
+  // ---------------------------------------------------------------------------
+  async function run() {
+    // While running, the button stops the run
+    if (state.running) { state.stopRequested = true; $('runBtn').textContent = 'Stopping…'; $('runBtn').disabled = true; return; }
+    if (!state.draft) return;
+    readForm();
+    const d = state.draft;
+    clearErrors();
+    state.running = true;
+    state.stopRequested = false;
+    $('runBtn').textContent = 'Stop';
+    $('runBtn').classList.add('stop');
+    const route = { name: d.name, entry: d.entry, code: d.code, shared: state.shared, mode: d.mode, alliance: d.alliance, start: d.start };
+    const realistic = $('realistic').checked, seed = Math.max(1, Math.round(+$('seed').value || 1));
+    try {
+      const result = await window.RWRunner.runRoute(route, {
+        robot: robotForRuns(), field: state.field, realistic, seed,
+        log: text => consoleLine(text, 'out'),
+        onProgress: t => { if (!state.stopRequested) $('runBtn').textContent = 'Stop (' + fmt(t, 0) + ' s)'; },
+        shouldStop: () => state.stopRequested,
+      });
+      state.prevRun = state.lastRun;
+      state.lastRun = result;
+      viewer.setData(result, $('ghostToggle').checked ? state.prevRun : null);
+      setPlayback(result);
+      renderResults(result);
+      const score = d.mode === 'skills' ? fmt(result.game.score.skills, 0) + ' pts' : fmt(result.game.score.red, 0) + '–' + fmt(result.game.score.blue, 0);
+      consoleLine(`Finished after ${fmt(result.samples[result.samples.length - 1][0], 2)} s (${result.reason}). Score ${score}.`, 'ok');
+      if (!state.readOnly) { d.lastScore = score; state.dirty = true; saveNow(); }
+      play(true);
+    } catch (e) {
+      const off = e.lineOffset || 0;
+      if (e.problems) for (const p of e.problems) { if (p.line > off) { markError(p.line - off); consoleLine('Line ' + (p.line - off) + ': ' + p.message, 'err'); } else consoleLine('Shared code line ' + p.line + ': ' + p.message, 'err'); }
+      else {
+        const m = /<anonymous>:(\d+):\d+/.exec(e.stack || '');
+        const line = m ? +m[1] - 2 - off : 0;
+        if (line > 0) markError(line);
+        consoleLine((line > 0 ? 'Line ' + line + ': ' : '') + e.message, 'err');
+      }
+    } finally {
+      state.running = false;
+      state.stopRequested = false;
+      $('runBtn').disabled = false; $('runBtn').textContent = 'Run';
+      $('runBtn').classList.remove('stop');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Playback
+  // ---------------------------------------------------------------------------
+  function setPlayback(result) {
+    const s = $('time');
+    s.max = result ? result.samples.length - 1 : 0;
+    s.value = 0; s.disabled = !result;
+    $('playBtn').disabled = !result;
+    state.simTime = 0; state.playing = false; $('playBtn').textContent = 'Play';
+    showIndex(0);
+  }
+  function showIndex(i) {
+    const r = state.lastRun;
+    if (!r) { $('clock').textContent = '0.00 s'; $('liveScore').replaceChildren(); return; }
+    viewer.setIndex(i);
+    $('time').value = i;
+    const s = r.samples[i];
+    $('clock').textContent = fmt(s[0], 2) + ' / ' + fmt(r.samples[r.samples.length - 1][0], 2) + ' s';
+    const live = $('liveScore');
+    live.replaceChildren();
+    const g = r.game;
+    const atEnd = i >= r.samples.length - 1;
+    let sc = null;
+    for (const row of g.scoreTimeline) { if (row[0] <= s[0]) sc = row; else break; }
+    if (g.mode === 'skills') live.append(el('span', 'chip', (atEnd ? g.score.skills : (sc ? sc[3] : 0)) + ' pts'));
+    else { live.append(el('span', 'chip red', String(atEnd ? g.score.red : (sc ? sc[1] : 0)))); live.append(el('span', 'chip blue', String(atEnd ? g.score.blue : (sc ? sc[2] : 0)))); }
+    live.append(el('span', 'chip', 'lift ' + fmt(s[13]) + ' in'));
+    live.append(el('span', 'chip ' + (s[14] ? 'good' : ''), s[14] ? 'claw closed' : 'claw open'));
+    if (g.mode === 'skills') {
+      let left = g.loadsStart;
+      for (const row of g.loadsLeft) if (row[0] <= s[0]) left = [row[1], row[2], row[3]];
+      live.append(el('span', 'chip', `loads: ${left[0] + left[1]} pins, ${left[2]} cups`));
+    }
+    for (const li of $('events').children) {
+      const t = +li.dataset.t;
+      li.classList.toggle('past', t <= s[0] + 1e-9);
+    }
+  }
+  function play(fromStart) {
+    const r = state.lastRun;
+    if (!r) return;
+    if (fromStart) state.simTime = 0;
+    if (+$('time').value >= r.samples.length - 1) state.simTime = 0;
+    state.playing = true; state.lastTs = 0;
+    $('playBtn').textContent = 'Pause';
+    requestAnimationFrame(tick);
+  }
+  function pause() { state.playing = false; $('playBtn').textContent = 'Play'; }
+  function tick(ts) {
+    if (!state.playing || !state.lastRun) return;
+    const S = state.lastRun.samples;
+    const dt = state.lastTs ? (ts - state.lastTs) / 1000 : 0;
+    state.lastTs = ts;
+    state.simTime += dt * parseFloat($('speed').value);
+    const end = S[S.length - 1][0];
+    if (state.simTime >= end) { state.simTime = end; pause(); }
+    let lo = 0, hi = S.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (S[mid][0] <= state.simTime) lo = mid; else hi = mid - 1; }
+    showIndex(lo);
+    if (state.playing) requestAnimationFrame(tick);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Results
+  // ---------------------------------------------------------------------------
+  function renderResults(r) {
+    $('resultsEmpty').hidden = true; $('resultsBody').hidden = false;
+    const g = r.game, last = r.samples[r.samples.length - 1];
+    const head = $('resultHead');
+    head.replaceChildren();
+    if (g.mode === 'skills') head.append(el('div', 'big', fmt(g.score.skills, 0)), el('div', 'muted', 'Skills points' + (g.score.midfield ? ', including 8 for ending in the Midfield' : '')));
+    else {
+      const row = el('div', 'scores');
+      row.append(el('span', 'big red', fmt(g.score.red, 0)), el('span', 'big blue', fmt(g.score.blue, 0)));
+      head.append(row);
+      const bonus = g.score.red > g.score.blue ? 'Red gets the Autonomous Bonus' : g.score.blue > g.score.red ? 'Blue gets the Autonomous Bonus' : 'Tie: 6 points each';
+      head.append(el('div', 'muted', bonus + (g.score.crossedLine ? ' (but crossing the Autonomous Line gives it to the other Alliance)' : '')));
+      head.append(el('div', 'muted', `Autonomous Win Point (this robot): ${g.score.awpHalves}/${g.score.awpNeedHalves} Pin Halves, ${g.score.awpGoals}/${g.score.awpNeedGoals} Goals with 2+${g.score.perimeter ? ', touching the perimeter' : ''}`));
+    }
+    const lines = $('scoreLines');
+    lines.replaceChildren();
+    for (const l of g.score.lines) lines.append(el('li', null, l));
+    if (!g.score.lines.length) lines.append(el('li', 'muted', 'No Pins Scored'));
+    const pose = $('poseGrid');
+    pose.replaceChildren();
+    const add = (k, v, cls) => { pose.append(el('span', 'k', k), el('span', cls || '', v)); };
+    add('Ended at', `x ${fmt(last[1])}  y ${fmt(last[2])}  ${fmt(((last[3] % 360) + 360) % 360)}°`);
+    add('RW thought', `x ${fmt(last[4])}  y ${fmt(last[5])}  ${fmt(((last[6] % 360) + 360) % 360)}°`);
+    add('Odometry error', fmt(r.endError, 2) + ' in at the end, ' + fmt(r.maxError, 2) + ' in at worst', r.endError > 2 ? 'warn' : '');
+    add('RW\'s own numbers', `x_pos ${fmt(last[15])}  y_pos ${fmt(last[16])}  heading ${fmt(last[17])}`);
+    add('Time', fmt(last[0], 2) + ' s (' + r.reason + ')');
+    if (state.prevRun) {
+      const p = state.prevRun.samples[state.prevRun.samples.length - 1];
+      add('vs last run', `${fmt(Math.hypot(last[1] - p[1], last[2] - p[2]), 2)} in apart, ${fmt(last[0] - p[0], 2)} s ${last[0] >= p[0] ? 'longer' : 'shorter'}`);
+    }
+    const ev = $('events');
+    ev.replaceChildren();
+    for (const [t, text] of g.events) {
+      const li = el('li');
+      li.dataset.t = t;
+      if (/^Start \(|SG\d|refused/.test(text)) li.classList.add('rule');
+      li.append(el('span', 't', fmt(t, 2)), el('span', null, text));
+      li.addEventListener('click', () => {
+        const S = state.lastRun.samples;
+        let i = S.findIndex(s => s[0] >= t);
+        if (i < 0) i = S.length - 1;
+        pause(); state.simTime = S[i][0]; showIndex(i);
+      });
+      ev.append(li);
+    }
+    if (!g.events.length) ev.append(el('li', 'muted', 'Nothing happened to the field.'));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Robot settings and shared code
+  // ---------------------------------------------------------------------------
+  function applyOverridesText(text, report) {
+    const msg = $('overridesMsg');
+    if (!text.trim()) { state.overrides = { settings: {}, mechanisms: {} }; msg.textContent = 'Using the robot\'s code as is.'; renderRobotSummary(); return true; }
+    try {
+      const o = JSON.parse(text);
+      state.overrides = { settings: o.settings || {}, mechanisms: o.mechanisms || {} };
+      msg.textContent = 'Overrides apply to every run.';
+      renderRobotSummary();
+      return true;
+    } catch (e) { if (report) msg.textContent = 'That isn\'t valid JSON: ' + e.message; return false; }
+  }
+  function renderRobotSummary() {
+    if (!state.robot) return;
+    const r = robotForRuns(), s = r.settings, m = r.mechanisms || {};
+    const grid = $('robotGrid');
+    grid.replaceChildren();
+    const add = (k, v) => grid.append(el('span', 'k', k), el('span', null, v));
+    add('Drive', `${r.devices[r.drive.left].members.length}+${r.devices[r.drive.right].members.length} motors, ${s.drive_motor_rpm || 600} rpm, track ${s.distance_between_wheels} in`);
+    add('wheel_distance_in (code)', fmt(s.wheel_distance_in, 3) + ' in per motor turn');
+    add('Real travel', m.drive && m.drive.inches_per_motor_rev ? m.drive.inches_per_motor_rev + ' in per motor turn' : 'same as the code');
+    add('Tracking wheels', `${s.using_vertical_tracker ? 'vertical' : ''}${s.using_vertical_tracker && s.using_horizontal_tracker ? ' + ' : ''}${s.using_horizontal_tracker ? 'horizontal' : ''}` || 'none');
+    add('Drive PID', `${s.distance_kp} / ${s.distance_ki} / ${s.distance_kd}`);
+    add('Turn PID', `${s.turn_kp} / ${s.turn_ki} / ${s.turn_kd}`);
+    add('Heading PID', `${s.heading_correction_kp} / ${s.heading_correction_ki} / ${s.heading_correction_kd}`);
+    add('Slew, min output', `${s.max_slew_accel_fwd} V/10 ms, ${s.min_output} V`);
+    if (m.lift) add('Lift', `port ${m.lift.port}, ${m.lift.inches_per_deg} in per motor degree`);
+    if (m.claw) add('Claw', `3-wire ${m.claw.port}, ${m.claw.open_when ? 'set(true)' : 'set(false)'} opens, ${Math.abs(m.claw.y)} in behind center`);
+    if (m.robot) add('Size', `${m.robot.length} × ${m.robot.width} in`);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Wire up
+  // ---------------------------------------------------------------------------
+  function bind() {
+    $('runBtn').addEventListener('click', run);
+    $('playBtn').addEventListener('click', () => (state.playing ? pause() : play(false)));
+    $('time').addEventListener('input', () => { pause(); const i = +$('time').value; state.simTime = state.lastRun ? state.lastRun.samples[i][0] : 0; showIndex(i); });
+    $('ghostToggle').addEventListener('change', () => viewer.setGhost($('ghostToggle').checked ? state.prevRun : null));
+    for (const id of ['routeName', 'routeMode', 'routeAlliance', 'startX', 'startY', 'startH', 'routeEntry']) {
+      $(id).addEventListener('input', () => { changed(); previewStart(); });
+      $(id).addEventListener('change', () => { changed(); previewStart(); });
+    }
+    $('routeMode').addEventListener('change', () => { $('allianceWrap').hidden = $('routeMode').value === 'skills'; });
+    const code = $('code');
+    code.addEventListener('input', () => { updateGutter(); changed(); clearTimeout(code.entryTimer); code.entryTimer = setTimeout(refreshEntryChoices, 600); });
+    code.addEventListener('scroll', () => { $('gutter').scrollTop = code.scrollTop; });
+    code.addEventListener('keydown', e => {
+      if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); const s = code.selectionStart; code.setRangeText('  ', s, code.selectionEnd, 'end'); updateGutter(); changed(); }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); run(); }
+      if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); saveNow(); }
+    });
+    $('placeBtn').addEventListener('click', () => {
+      state.picking = !state.picking;
+      $('placeBtn').setAttribute('aria-pressed', String(state.picking));
+      $('placeBtn').textContent = state.picking ? 'Click the field…' : 'Place on field';
+      viewer.setPicking(state.picking ? (x, y) => {
+        $('startX').value = x; $('startY').value = y;
+        state.picking = false; $('placeBtn').setAttribute('aria-pressed', 'false'); $('placeBtn').textContent = 'Place on field';
+        viewer.setPicking(null);
+        if (state.lastRun) { state.lastRun = null; viewer.clearRun(); setPlayback(null); }
+        changed(); previewStart();
+      } : null);
+    });
+    for (const [id, d] of [['turnLeft', -15], ['turnRight', 15]]) $(id).addEventListener('click', () => { $('startH').value = ((+$('startH').value + d) % 360 + 360) % 360; changed(); previewStart(); });
+    $('newBtn').addEventListener('click', () => newRoute());
+    $('dupBtn').addEventListener('click', () => { readForm(); if (state.draft) newRoute(state.draft); });
+    $('deleteBtn').addEventListener('click', () => { $('confirmDelete').hidden = false; $('deleteName').textContent = state.draft ? state.draft.name : ''; });
+    $('cancelDelete').addEventListener('click', () => { $('confirmDelete').hidden = true; });
+    $('doDelete').addEventListener('click', async () => {
+      $('confirmDelete').hidden = true;
+      const id = state.currentId;
+      state.dirty = false; state.currentId = null;
+      try { await store.deleteRoute(id); toast('Route deleted'); } catch (e) { toast('Couldn\'t delete: ' + (e.message || e.code)); }
+      if (state.store === 'local') { renderRoutes(); pickInitial(); }
+      else setTimeout(pickInitial, 300);
+    });
+    $('downloadBtn').addEventListener('click', downloadRoute);
+    $('openFileBtn').addEventListener('click', () => $('fileInput').click());
+    $('fileInput').addEventListener('change', () => { const f = $('fileInput').files[0]; $('fileInput').value = ''; openFile(f); });
+    $('importReplace').addEventListener('click', () => { if (pendingImport) addImported(pendingImport.route, pendingImport.existing.id); pendingImport = null; });
+    $('importBoth').addEventListener('click', () => { if (pendingImport) addImported(pendingImport.route, false); pendingImport = null; });
+    $('importCancel').addEventListener('click', () => { $('importConfirm').hidden = true; pendingImport = null; });
+    // Drop a savefile anywhere on the routes panel
+    const rail = document.querySelector('.rail');
+    rail.addEventListener('dragover', e => { e.preventDefault(); });
+    rail.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) openFile(f); });
+    $('seedBtn').addEventListener('click', loadSeeds);
+    $('seedBtn2').addEventListener('click', loadSeeds);
+    $('routePick').addEventListener('change', () => openRoute($('routePick').value));
+    $('copyCpp').addEventListener('click', () => { readForm(); copy(state.draft.code, 'Copied the C++ for ' + state.draft.name); });
+    $('copyStart').addEventListener('click', () => {
+      readForm();
+      const d = state.draft;
+      const entry = { mode: d.mode, start: d.start };
+      if (d.mode !== 'skills') entry.alliance = d.alliance;
+      copy(`"${d.name}": ${JSON.stringify(entry)}`, 'Copied the sim/routes.json entry');
+    });
+    $('history').addEventListener('change', () => {
+      const i = $('history').value;
+      if (i === '' || !state.draft) return;
+      const v = state.draft.history[+i];
+      $('code').value = v.code;
+      updateGutter(); refreshEntryChoices(); changed();
+      toast('Restored the version from ' + new Date(v.at).toLocaleString());
+      $('history').value = '';
+    });
+    $('overrides').addEventListener('input', () => { state.overridesDirty = true; });
+    $('saveOverrides').addEventListener('click', async () => {
+      const text = $('overrides').value;
+      if (!applyOverridesText(text, true)) return;
+      try { await store.saveConfig('robot', { overrides: text }); state.overridesDirty = false; toast('Robot settings saved'); }
+      catch (e) { toast('Not saved: ' + (e.message || e.code)); }
+    });
+    $('resetOverrides').addEventListener('click', () => { $('overrides').value = ''; state.overridesDirty = true; applyOverridesText('', true); });
+    $('sharedCode').addEventListener('input', () => { state.sharedDirty = true; });
+    $('saveShared').addEventListener('click', async () => {
+      state.shared = $('sharedCode').value;
+      try { await store.saveConfig('shared', { code: state.shared }); state.sharedDirty = false; toast('Shared code saved'); }
+      catch (e) { toast('Not saved: ' + (e.message || e.code)); }
+    });
+    // Tabs
+    for (const b of document.querySelectorAll('[role="tab"]')) {
+      b.addEventListener('click', () => {
+        for (const t of document.querySelectorAll('[role="tab"]')) { const on = t === b; t.setAttribute('aria-selected', String(on)); $(t.getAttribute('aria-controls')).hidden = !on; }
+        local('tab', b.id);
+        if (b.id === 'tabCode') updateGutter();
+      });
+    }
+    const savedTab = local('tab');
+    if (savedTab && $(savedTab)) $(savedTab).click();
+    // Views
+    $('view2d').addEventListener('click', () => setView(false));
+    $('view3d').addEventListener('click', () => setView(true));
+    window.addEventListener('resize', () => viewer.resize());
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => viewer.redraw());
+    window.addEventListener('beforeunload', () => { if (state.dirty) saveNow(); });
+    document.addEventListener('keydown', e => { if (e.code === 'Space' && e.target === document.body && state.lastRun) { e.preventDefault(); state.playing ? pause() : play(false); } });
+  }
+  async function setView(want3d) {
+    if (want3d && !window.THREE) { toast('The 3D view is still loading'); return; }
+    const on = await viewer.setView(want3d);
+    $('view2d').setAttribute('aria-pressed', String(!on));
+    $('view3d').setAttribute('aria-pressed', String(on));
+    $('viewHint').textContent = on ? 'Drag to orbit, scroll to zoom' : (state.picking ? '' : '');
+    local('view', on ? '3d' : '2d');
+    if (state.lastRun) showIndex(+$('time').value);
+  }
+
+  async function boot() {
+    try {
+      const [robot, field, seeds] = await Promise.all(['robot.json', 'override.json', 'routes.seed.json'].map(f => fetch(f).then(r => { if (!r.ok) throw new Error(f + ' ' + r.status); return r.json(); })));
+      state.robot = robot; state.field = field; state.seeds = seeds;
+    } catch (e) {
+      $('bootError').hidden = false;
+      $('bootError').textContent = 'Route Lab couldn\'t load its robot and field data (' + e.message + '). Reload the page.';
+      return;
+    }
+    viewer = window.RWViewer.create({ canvas: $('field'), host3d: $('view3dHost'), field: state.field, mechanisms: state.robot.mechanisms });
+    viewer.resize();
+    bind();
+    renderRobotSummary();
+    $('seedList').textContent = state.seeds.map(s => s.name).join(', ') || 'none';
+    $('seedList2').textContent = $('seedList').textContent + '.';
+    // Downloads, for savefiles (null where this view can't save files)
+    try { state.downloads = window.claude && window.claude.use ? await window.claude.use('downloads') : null; } catch (e) { state.downloads = null; }
+    await store.init();
+    if (local('view') === '3d') {
+      const wait = setInterval(() => { if (window.THREE && window.THREE.OrbitControls) { clearInterval(wait); setView(true); } }, 200);
+      setTimeout(() => clearInterval(wait), 10000);
+    }
+  }
+  boot();
+})();

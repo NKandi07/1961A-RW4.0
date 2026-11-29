@@ -1,0 +1,15 @@
+{
+  "_note": "Per-auton simulator settings, keyed by the name given to addAuton(). start: where the robot is placed and which way it faces at the start, in field-centered inches and compass degrees (x right toward blue, y away from the audience, heading 0 = facing the far wall, 90 = facing blue). mode: match or skills. alliance: red or blue (match only). time: seconds. Command-line options override these.",
+
+  "Skills for South": {
+    "mode": "skills",
+    "start": { "x": -60.0, "y": -1.0, "heading": 270 },
+    "_start_note": "Estimated from the route with the real drive distance: facing the left (red) wall at its Toggle, so the first Alliance Goal is R2 and the 'South wall' Toggle is the bottom one."
+  },
+  "Side for South": {
+    "mode": "match",
+    "alliance": "red",
+    "start": { "x": -0.5, "y": -60.0, "heading": 180 },
+    "_start_note": "Estimated from the route: facing the bottom wall at its Toggle, scoring the Preload on Alliance Goal R1."
+  }
+}

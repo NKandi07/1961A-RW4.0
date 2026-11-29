@@ -17,6 +17,9 @@ namespace rwsim {
   void motorVoltage(int32_t port, double volts);
   void motorPercent(int32_t port, double percent);
   void motorStop(int32_t port, int brake_mode);
+  // Position control (spinToPosition/spinFor), run by the simulated motor like VEXos does
+  void motorSpinTo(int32_t port, double target_deg, double max_percent);
+  bool motorAtTarget(int32_t port);
   void motorSetStopping(int32_t port, int brake_mode);
   void motorSetVelocity(int32_t port, double percent);
   double motorVelocitySetting(int32_t port);
@@ -36,6 +39,10 @@ namespace rwsim {
   double rotationSensorRpm(int32_t port);
   double distanceMm(int32_t port);
   uint32_t distanceTimestamp(int32_t port);
+
+  // 3-wire digital outputs (pistons): port A = 0 ... H = 7
+  void digitalOutSet(int32_t port, bool value);
+  bool digitalOutGet(int32_t port);
 
   // Competition
   bool competitionEnabled();

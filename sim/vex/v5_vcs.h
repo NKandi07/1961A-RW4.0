@@ -208,7 +208,7 @@ namespace vex {
     }
     double velocity(percentUnits units) { (void)units; return rwsim::motorRpm(_port) / rwsim::motorFreeRpm(_port) * 100.0; }
     bool isSpinning() { return std::fabs(rwsim::motorRpm(_port)) > 1; }
-    bool isDone() { return true; }
+    bool isDone() { return rwsim::motorAtTarget(_port); }
     double current(currentUnits units = currentUnits::amp) { (void)units; return 0.5; }
     double current(percentUnits units) { (void)units; return 20; }
     double voltage(voltageUnits units = voltageUnits::volt) { (void)units; return 0; }
@@ -224,15 +224,11 @@ namespace vex {
       spinToPosition(position(units) + (dir == directionType::rev ? -rotation : rotation), units, waitForCompletion);
     }
     void spinToPosition(double rotation, rotationUnits units, bool waitForCompletion = true) {
-      double target = toDeg(rotation, units);
-      auto step = [this, target] {
-        double error = target - rwsim::motorPositionDeg(_port);
-        if (std::fabs(error) < 2) { rwsim::motorStop(_port, 2); return true; }
-        rwsim::motorPercent(_port, (error > 0 ? 1 : -1) * std::fmin(50.0, std::fabs(error) * 0.5 + 5));
-        return false;
-      };
-      if (!waitForCompletion) { step(); return; }
-      while (!step()) rwsim::sleepMs(10);
+      // Like VEXos: the motor runs toward the target at the setVelocity() speed (default 50%) and holds
+      // there, whether or not this call waits for it
+      rwsim::motorSpinTo(_port, toDeg(rotation, units), rwsim::motorVelocitySetting(_port));
+      if (!waitForCompletion) return;
+      while (!rwsim::motorAtTarget(_port)) rwsim::sleepMs(10);
     }
   };
 
@@ -368,13 +364,14 @@ namespace vex {
     port A{0}, B{1}, C{2}, D{3}, E{4}, F{5}, G{6}, H{7};
   };
 
+  // Reports to the simulator so mechanisms (e.g. a claw in sim/robot-mechanisms.json) can act on it
   class digital_out {
-    bool state = false;
+    int32_t _port;
    public:
-    digital_out(triport::port& port) { (void)port; }
-    void set(bool value) { state = value; }
-    int32_t value() { return state ? 1 : 0; }
-    digital_out& operator=(bool value) { state = value; return *this; }
+    digital_out(triport::port& port) : _port(port.id) {}
+    void set(bool value) { rwsim::digitalOutSet(_port, value); }
+    int32_t value() { return rwsim::digitalOutGet(_port) ? 1 : 0; }
+    digital_out& operator=(bool value) { set(value); return *this; }
   };
 
   class digital_in {
@@ -384,13 +381,13 @@ namespace vex {
   };
 
   class pneumatics {
-    bool state = false;
+    int32_t _port;
    public:
-    pneumatics(triport::port& port) { (void)port; }
-    void open() { state = true; }
-    void close() { state = false; }
-    void set(bool value) { state = value; }
-    int32_t value() { return state ? 1 : 0; }
+    pneumatics(triport::port& port) : _port(port.id) {}
+    void open() { set(true); }
+    void close() { set(false); }
+    void set(bool value) { rwsim::digitalOutSet(_port, value); }
+    int32_t value() { return rwsim::digitalOutGet(_port) ? 1 : 0; }
   };
 
   // ============================================================================

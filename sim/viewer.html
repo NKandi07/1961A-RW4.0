@@ -8,23 +8,26 @@
 <style>
   :root {
     --bg: #f5f6f8; --panel: #ffffff; --text: #1c2230; --muted: #5f6878; --line: #d8dde6;
-    --tile: #e8ebf0; --tile-line: #cbd2dc; --wall: #4a5363;
+    --tile: #e8ebf0; --tile-line: #cbd2dc; --wall: #4a5363; --tape: #ffffff;
     --true: #1f6feb; --belief: #d9480f; --mcl: #2b8a3e; --robot: rgba(31, 111, 235, 0.16);
-    --goal: #3d4350; --red: #e03131; --blue: #1c7ed6; --stack: #f2b705; --good: #2b8a3e; --warn: #c92a2a;
+    --goal: #3d4350; --red: #e03131; --blue: #1c7ed6; --yellow: #f2b705; --stack: #f2b705; --good: #2b8a3e; --warn: #c92a2a;
+    --cup-opaque: #59606c; --cup-clear: #d9dee6; --accent-bg: #eef3fd;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
       --bg: #11141a; --panel: #1a1f28; --text: #e5e8ee; --muted: #98a1b0; --line: #2b3240;
-      --tile: #1f252f; --tile-line: #2e3644; --wall: #8a94a6;
+      --tile: #1f252f; --tile-line: #2e3644; --wall: #8a94a6; --tape: #c9d0db;
       --true: #5ea8ff; --belief: #ff8a4c; --mcl: #63d47a; --robot: rgba(94, 168, 255, 0.18);
-      --goal: #aab2c0; --red: #ff6b6b; --blue: #4dabf7; --stack: #f5c542; --good: #63d47a; --warn: #ff6b6b;
+      --goal: #aab2c0; --red: #ff6b6b; --blue: #4dabf7; --yellow: #f5c542; --stack: #f5c542; --good: #63d47a; --warn: #ff6b6b;
+      --cup-opaque: #6b7380; --cup-clear: #3a4250; --accent-bg: #1d2a3d;
     }
   }
   :root[data-theme="dark"] {
     --bg: #11141a; --panel: #1a1f28; --text: #e5e8ee; --muted: #98a1b0; --line: #2b3240;
-    --tile: #1f252f; --tile-line: #2e3644; --wall: #8a94a6;
+    --tile: #1f252f; --tile-line: #2e3644; --wall: #8a94a6; --tape: #c9d0db;
     --true: #5ea8ff; --belief: #ff8a4c; --mcl: #63d47a; --robot: rgba(94, 168, 255, 0.18);
-    --goal: #aab2c0; --red: #ff6b6b; --blue: #4dabf7; --stack: #f5c542; --good: #63d47a; --warn: #ff6b6b;
+    --goal: #aab2c0; --red: #ff6b6b; --blue: #4dabf7; --yellow: #f5c542; --stack: #f5c542; --good: #63d47a; --warn: #ff6b6b;
+    --cup-opaque: #6b7380; --cup-clear: #3a4250; --accent-bg: #1d2a3d;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
@@ -33,9 +36,16 @@
   h1 { font-size: 18px; margin: 0; }
   header .sub { color: var(--muted); }
   main { display: flex; flex-wrap: wrap; gap: 16px; padding: 8px 16px 20px; align-items: flex-start; }
-  .field-wrap { flex: 1 1 420px; max-width: 720px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+  .field-wrap { flex: 1 1 420px; max-width: 760px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; min-width: 0; }
+  .view-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+  .view-bar .hint { color: var(--muted); font-size: 12px; margin-left: auto; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; background: transparent; }
+  .seg button[aria-pressed="true"] { background: var(--accent-bg); color: var(--true); font-weight: 600; }
   canvas { width: 100%; display: block; touch-action: none; }
-  aside { flex: 1 1 260px; max-width: 420px; display: flex; flex-direction: column; gap: 12px; }
+  #view3d { width: 100%; aspect-ratio: 1 / 1; display: none; border-radius: 6px; overflow: hidden; touch-action: none; }
+  #view3d canvas { width: 100% !important; height: 100% !important; }
+  aside { flex: 1 1 260px; max-width: 420px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
   .card h2 { font-size: 13px; margin: 0 0 8px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
   .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -54,6 +64,27 @@
   .bar i { position: absolute; top: 0; bottom: 0; background: var(--true); }
   .empty { padding: 40px 16px; text-align: center; color: var(--muted); }
   code { background: var(--tile); padding: 1px 5px; border-radius: 4px; }
+  .scores { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .scores .red { color: var(--red); } .scores .blue { color: var(--blue); }
+  .small { font-size: 12px; color: var(--muted); }
+  .lines { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; }
+  .lines li { padding: 2px 0; }
+  .loads { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 8px; align-items: center; font-variant-numeric: tabular-nums; }
+  .pips { display: flex; gap: 3px; flex-wrap: wrap; }
+  .pip { width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--line); background: transparent; }
+  .pip.on.red { background: var(--red); border-color: var(--red); }
+  .pip.on.blue { background: var(--blue); border-color: var(--blue); }
+  .pip.on.cup { background: var(--cup-opaque); border-color: var(--cup-opaque); }
+  .events { max-height: 260px; overflow-y: auto; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+  .events li { display: grid; grid-template-columns: 3.6em 1fr; gap: 8px; padding: 3px 4px; border-radius: 4px; cursor: pointer; color: var(--muted); }
+  .events li.past { color: var(--text); }
+  .events li.now { background: var(--accent-bg); }
+  .events li .t { font-variant-numeric: tabular-nums; text-align: right; }
+  .events li.rule { color: var(--warn); }
+  .events li:hover { background: var(--tile); }
+  .status { display: flex; gap: 10px; flex-wrap: wrap; font-size: 13px; margin-top: 8px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; background: var(--tile); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 </style>
 </head>
 <body>
@@ -68,7 +99,17 @@ const SIM = /*SIM_DATA*/null;
   <span class="sub" id="title"></span>
 </header>
 <main id="app">
-  <section class="field-wrap"><canvas id="field" aria-label="Field replay"></canvas></section>
+  <section class="field-wrap">
+    <div class="view-bar" id="viewBar">
+      <div class="seg" role="group" aria-label="View">
+        <button id="view2dBtn" aria-pressed="true">Top</button>
+        <button id="view3dBtn" aria-pressed="false">3D</button>
+      </div>
+      <span class="hint" id="viewHint"></span>
+    </div>
+    <canvas id="field" aria-label="Field replay"></canvas>
+    <div id="view3d" aria-label="3D field replay"></div>
+  </section>
   <aside>
     <div class="card">
       <div class="controls">
@@ -80,6 +121,21 @@ const SIM = /*SIM_DATA*/null;
         <span class="clock" id="clock"></span>
       </div>
       <input type="range" id="time" min="0" max="0" value="0" aria-label="Time">
+    </div>
+    <div class="card" id="scoreCard" hidden>
+      <h2 id="scoreTitle">Score</h2>
+      <div class="scores" id="scoreNow"></div>
+      <div class="status" id="robotStatus"></div>
+      <ul class="lines" id="scoreLines"></ul>
+    </div>
+    <div class="card" id="loadsCard" hidden>
+      <h2>Match Loads left</h2>
+      <div class="loads" id="loads"></div>
+      <div class="small" style="margin-top:6px">Skills: 3 red/yellow Pins, 4 blue/yellow Pins, 7 Cups (RSC4b), red Loaders only. Load them with <code>matchLoad()</code>.</div>
+    </div>
+    <div class="card" id="eventsCard" hidden>
+      <h2>What happened</h2>
+      <ul class="events" id="events"></ul>
     </div>
     <div class="card">
       <h2>Result</h2>
@@ -107,10 +163,15 @@ const SIM = /*SIM_DATA*/null;
     app.innerHTML = '<div class="empty">This is the replay template. Run <code>sh sim/run-sim.sh "Auton Name"</code> to make a replay.</div>';
     return;
   }
-  const S = SIM.samples;  // [t, true x, y, heading, belief x, y, heading, moving, mcl, mcl x, y, left V, right V]
-  const half = SIM.half, size = SIM.size;
+  // Samples: [t, true x, y, heading, belief x, y, heading, moving, mcl, mcl x, y, left V, right V, lift in, claw closed]
+  const S = SIM.samples;
+  const G = SIM.game || null;
+  const F = G && G.field;
+  const M = G && G.mechanisms;
+  const half = F ? F.field.half : SIM.half, size = SIM.size;
   const hasMcl = S.some(s => s[8]);
-  document.getElementById('title').textContent = SIM.name + (SIM.realistic ? '' : ' (ideal robot)');
+  const skills = G && G.mode === 'skills';
+  document.getElementById('title').textContent = SIM.name + (G ? (skills ? ' · Skills' : ' · ' + G.alliance + ' Alliance, Autonomous Period') : '') + (SIM.realistic ? '' : ' (ideal robot)');
   document.getElementById('mclLegend').style.display = hasMcl ? '' : 'none';
 
   const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -119,12 +180,52 @@ const SIM = /*SIM_DATA*/null;
   const slider = document.getElementById('time');
   slider.max = S.length - 1;
   let index = 0, playing = false, last = 0, simTime = 0;
+  function fmt(v, d = 1) { return (Math.round(v * 10 ** d) / 10 ** d).toFixed(d); }
+  const R2D = 180 / Math.PI, D2R = Math.PI / 180;
 
-  // Field-centered inches to canvas pixels (+y is up on screen)
+  // ==========================================================================
+  // GAME STATE AT A SAMPLE (Scoring Objects, Toggles, score, Match Loads)
+  // ==========================================================================
+  // Object frames: [sample, id, x, y, z, angle deg, lying, state]; state 4 = not on the field yet
+  const objTrack = [];
+  const toggleTrack = [];
+  if (G) {
+    G.objects.forEach(() => objTrack.push([]));
+    for (const f of G.frames) objTrack[f[1]].push(f);
+    (F.toggles || []).forEach(() => toggleTrack.push([]));
+    for (const f of G.toggles) toggleTrack[f[1]].push(f);
+  }
+  function lastAt(list, sample, key = 0) {
+    let lo = 0, hi = list.length - 1, found = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (list[mid][key] <= sample) { found = mid; lo = mid + 1; } else hi = mid - 1; }
+    return found < 0 ? null : list[found];
+  }
+  function objectsAt(sample) {
+    const out = [];
+    for (let id = 0; id < objTrack.length; id++) {
+      const f = lastAt(objTrack[id], sample);
+      if (!f || f[7] === 4) continue;
+      const o = G.objects[id];
+      out.push({ id, pin: o[0] === 1, bottom: o[1], top: o[2], opaqueUp: o[3] === 1, x: f[2], y: f[3], z: f[4], angle: f[5], lying: f[6] === 1, state: f[7] });
+    }
+    return out;
+  }
+  function toggleAngle(i, sample) { const f = lastAt(toggleTrack[i], sample); return f ? f[2] : 0; }
+  function toggleColor(i, sample) {
+    const t = F.toggles[i], a = toggleAngle(i, sample);
+    const n = Math.round(a / 120), tol = F.toggle_shape.set_tolerance_deg || 12;
+    if (Math.abs(a - n * 120) > tol) return 'yellow';
+    return t.faces[((n % 3) + 3) % 3];
+  }
+  const colorVar = c => css(c === 'red' ? '--red' : c === 'blue' ? '--blue' : c === 'yellow' ? '--yellow' : '--goal');
+
+  // ==========================================================================
+  // TOP VIEW (2D canvas)
+  // ==========================================================================
   let scale = 1, pad = 6;
   function px(x, y) { return [(x + half) * scale + pad, (half - y) * scale + pad]; }
   function resize() {
-    const w = canvas.clientWidth;
+    const w = canvas.clientWidth || 600;
     const ratio = window.devicePixelRatio || 1;
     canvas.width = w * ratio;
     canvas.height = w * ratio;
@@ -133,9 +234,31 @@ const SIM = /*SIM_DATA*/null;
     scale = (w - 2 * pad) / (2 * half);
     draw();
   }
-
+  function line(points, color, width, dash = []) {
+    ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash);
+    ctx.beginPath();
+    points.forEach((p, i) => { const [x, y] = px(p[0], p[1]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.stroke(); ctx.restore();
+  }
+  function drawTape() {
+    const tape = css('--tape'), m = F.field.midfield_half_diagonal, c = m / 2, lz = half - F.field.load_zone_size;
+    ctx.save(); ctx.globalAlpha = 0.85;
+    line([[0, m], [m, 0], [0, -m], [-m, 0], [0, m]], tape, 1.5);
+    for (const off of [-0.9, 0.9]) {  // Autonomous Line: a pair of lines along y = -x
+      const o = off / Math.SQRT2;
+      line([[-lz + o, lz + o], [-c + o, c + o]], tape, 1.2);
+      line([[c + o, -c + o], [lz + o, -lz + o]], tape, 1.2);
+    }
+    line([[-lz, -lz], [-c, -c]], tape, 1.2);
+    line([[c, c], [lz, lz]], tape, 1.2);
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      const col = css(sx < 0 ? '--red' : '--blue');
+      line([[sx * half, sy * lz], [sx * lz, sy * lz], [sx * lz, sy * half]], col, 2);
+    }
+    ctx.restore();
+  }
   function drawField() {
-    const w = canvas.clientWidth;
+    const w = canvas.clientWidth || 600;
     ctx.fillStyle = css('--panel');
     ctx.fillRect(0, 0, w, w);
     const tile = 2 * half / 6;
@@ -148,6 +271,7 @@ const SIM = /*SIM_DATA*/null;
     ctx.lineWidth = 3;
     const [x0, y0] = px(-half, half);
     ctx.strokeRect(x0, y0, 2 * half * scale, 2 * half * scale);
+    if (G) { drawGameField(); return; }
     if (!SIM.override) return;
     const goal = (x, y, color) => {
       const [cx, cy] = px(x, y);
@@ -171,7 +295,64 @@ const SIM = /*SIM_DATA*/null;
       }
     }
   }
-
+  function octagon(x, y, r, fill, stroke) {
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++) {
+      const a = (k + 0.5) * Math.PI / 4;
+      const [px1, py1] = px(x + r * Math.cos(a), y + r * Math.sin(a));
+      k ? ctx.lineTo(px1, py1) : ctx.moveTo(px1, py1);
+    }
+    ctx.closePath();
+    ctx.fillStyle = fill; ctx.fill();
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); }
+  }
+  function drawGameField() {
+    drawTape();
+    const r = F.goal_base.across_flats / 2 / Math.cos(Math.PI / 8);
+    for (const g of F.goals) {
+      octagon(g.x, g.y, r, colorVar(g.color === 'black' ? 'black' : g.color), css('--panel'));
+      octagon(g.x, g.y, F.goal_base.opening_diameter / 2, css('--panel'));
+    }
+    const ls = F.loader_shape;
+    for (const l of F.loaders) {
+      const [bx, by] = px(l.x - ls.depth / 2, l.y + ls.width / 2);
+      ctx.strokeStyle = css(l.alliance === 'red' ? '--red' : '--blue'); ctx.lineWidth = 2;
+      ctx.strokeRect(bx, by, ls.depth * scale, ls.width * scale);
+    }
+    F.toggles.forEach((t, i) => {
+      const color = colorVar(toggleColor(i, index));
+      const L = F.toggle_shape.length / 2, out = 1.4;
+      const pts = t.axis === 'x' ? [[t.x - L, t.y + Math.sign(t.y) * out], [t.x + L, t.y + Math.sign(t.y) * out]]
+                                 : [[t.x + Math.sign(t.x) * out, t.y - L], [t.x + Math.sign(t.x) * out, t.y + L]];
+      line(pts, color, 5);
+    });
+  }
+  function drawObjects() {
+    const objs = objectsAt(index).sort((a, b) => a.z - b.z);
+    const pinR = F.pin.flange_diameter / 2;
+    for (const o of objs) {
+      if (o.state === 6) continue;  // Waiting higher up in a Loader tube
+      const [cx, cy] = px(o.x, o.y);
+      if (!o.pin) {
+        ctx.beginPath(); ctx.arc(cx, cy, F.cup.diameter / 2 * scale, 0, Math.PI * 2);
+        ctx.fillStyle = css(o.opaqueUp ? '--cup-opaque' : '--cup-clear'); ctx.fill();
+        ctx.strokeStyle = css('--cup-opaque'); ctx.lineWidth = 1; ctx.stroke();
+        continue;
+      }
+      if (o.lying) {
+        const a = o.angle * D2R, L = F.pin.lying_half_length + F.pin.lying_radius;
+        const ux = Math.sin(a), uy = Math.cos(a);
+        ctx.save(); ctx.lineCap = 'round'; ctx.lineWidth = F.pin.lying_radius * 2 * scale;
+        line([[o.x - ux * L * 0.85, o.y - uy * L * 0.85], [o.x, o.y]], colorVar(o.bottom), F.pin.lying_radius * 2 * scale);
+        line([[o.x, o.y], [o.x + ux * L * 0.85, o.y + uy * L * 0.85]], colorVar(o.top), F.pin.lying_radius * 2 * scale);
+        ctx.restore();
+        continue;
+      }
+      // Upright Pin from above: the top half's color, with the bottom half's as a ring
+      ctx.beginPath(); ctx.arc(cx, cy, pinR * scale, 0, Math.PI * 2); ctx.fillStyle = colorVar(o.bottom); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, cy, pinR * 0.7 * scale, 0, Math.PI * 2); ctx.fillStyle = colorVar(o.top); ctx.fill();
+    }
+  }
   function path(fromIndex, toIndex, xi, yi, color, dash, width, alpha, onlyIf) {
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -186,24 +367,33 @@ const SIM = /*SIM_DATA*/null;
     ctx.stroke();
     ctx.restore();
   }
-
+  const shapeRects = M && M.robot && M.robot.shape ? M.robot.shape : [{ x0: -size / 2, y0: -size / 2, x1: size / 2, y1: size / 2 }];
   function robotShape(x, y, headingDeg, stroke, fill, dash) {
     const [cx, cy] = px(x, y);
-    const h = headingDeg * Math.PI / 180, r = size / 2 * scale;
+    const h = headingDeg * D2R;
     ctx.save();
     ctx.translate(cx, cy); ctx.rotate(h);
     ctx.setLineDash(dash);
     ctx.lineWidth = 2; ctx.strokeStyle = stroke;
-    if (fill) { ctx.fillStyle = fill; ctx.fillRect(-r, -r, 2 * r, 2 * r); }
-    ctx.strokeRect(-r, -r, 2 * r, 2 * r);
+    for (const r of shapeRects) {
+      const bx = r.x0 * scale, by = -r.y1 * scale, bw = (r.x1 - r.x0) * scale, bh = (r.y1 - r.y0) * scale;
+      if (fill) { ctx.fillStyle = fill; ctx.fillRect(bx, by, bw, bh); }
+      ctx.strokeRect(bx, by, bw, bh);
+    }
     ctx.setLineDash([]);
-    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -r * 1.25); ctx.stroke();
+    const front = Math.max(...shapeRects.map(r => r.y1));
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -front * 1.25 * scale); ctx.stroke();
     ctx.restore();
   }
-
-  function fmt(v, d = 1) { return (Math.round(v * 10 ** d) / 10 ** d).toFixed(d); }
-
-  function draw() {
+  function drawClaw(s) {
+    if (!M || !M.claw) return;
+    const h = s[3] * D2R, lx = M.claw.x || 0, ly = M.claw.y;
+    const x = s[1] + lx * Math.cos(h) + ly * Math.sin(h), y = s[2] - lx * Math.sin(h) + ly * Math.cos(h);
+    const [cx, cy] = px(x, y);
+    ctx.beginPath(); ctx.arc(cx, cy, 0.9 * scale, 0, Math.PI * 2);
+    ctx.strokeStyle = css(s[14] ? '--good' : '--muted'); ctx.lineWidth = 2; ctx.stroke();
+  }
+  function draw2d() {
     drawField();
     const s = S[index];
     path(0, S.length - 1, 1, 2, css('--true'), [], 2, 0.18);
@@ -212,9 +402,325 @@ const SIM = /*SIM_DATA*/null;
     if (hasMcl) path(0, index, 9, 10, css('--mcl'), [2, 4], 2, 1, 8);
     const [sx, sy] = px(SIM.start[0], SIM.start[1]);
     ctx.fillStyle = css('--muted'); ctx.beginPath(); ctx.arc(sx, sy, 3, 0, Math.PI * 2); ctx.fill();
+    if (G) drawObjects();
     robotShape(s[4], s[5], s[6], css('--belief'), null, [5, 4]);
     robotShape(s[1], s[2], s[3], css('--true'), css('--robot'), []);
+    if (G) drawClaw(s);
+  }
 
+  // ==========================================================================
+  // 3D VIEW (three.js, loaded from a CDN; the top view works without it)
+  // ==========================================================================
+  let three = null;  // { renderer, scene, camera, controls, update }
+  function build3d() {
+    const T = window.THREE;
+    const host = document.getElementById('view3d');
+    const renderer = new T.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(window.devicePixelRatio || 1);
+    host.appendChild(renderer.domElement);
+    const scene = new T.Scene();
+    const camera = new T.PerspectiveCamera(42, 1, 1, 2000);
+    camera.position.set(0, 150, 170);  // From behind the audience side, looking in
+    const controls = new T.OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 0, 0);
+    controls.maxPolarAngle = Math.PI / 2 - 0.05;
+    controls.enableDamping = true;
+    scene.add(new T.HemisphereLight(0xffffff, 0x445566, 0.85));
+    const sun = new T.DirectionalLight(0xffffff, 0.7);
+    sun.position.set(60, 160, 90);
+    scene.add(sun);
+
+    // Field (x, y, z) to three.js: x right, y up, z toward the audience
+    const P = (x, y, z = 0) => new T.Vector3(x, z, -y);
+    const mat = (color, opts = {}) => new T.MeshStandardMaterial(Object.assign({ color, roughness: 0.75, metalness: 0.05 }, opts));
+    const hex = c => new T.Color(c || '#888');
+    const palette = {};
+    function refreshPalette() {
+      palette.bg = css('--panel'); palette.tile = css('--tile'); palette.red = css('--red'); palette.blue = css('--blue');
+      palette.yellow = css('--yellow'); palette.black = '#2b2f36'; palette.tape = '#f4f6f8'; palette.wall = '#c9ced6';
+      palette.robot = css('--true'); palette.belief = css('--belief');
+      scene.background = hex(palette.bg);
+    }
+    refreshPalette();
+
+    // Floor, tile seams, perimeter
+    const floor = new T.Mesh(new T.PlaneGeometry(2 * half, 2 * half), mat('#8d939c', { roughness: 0.95 }));
+    floor.rotation.x = -Math.PI / 2;
+    scene.add(floor);
+    const grid = new T.GridHelper(2 * half, 6, 0x6c727c, 0x6c727c);
+    grid.position.y = 0.02;
+    scene.add(grid);
+    const wallH = F.field.wall_height;
+    for (const [w, d, x, z] of [[2 * half + 4, 2, 0, -half - 1], [2 * half + 4, 2, 0, half + 1], [2, 2 * half, -half - 1, 0], [2, 2 * half, half + 1, 0]]) {
+      const wall = new T.Mesh(new T.BoxGeometry(w, wallH, d), mat(palette.wall, { transparent: true, opacity: 0.55 }));
+      wall.position.set(x, wallH / 2, z);
+      scene.add(wall);
+    }
+    // Tape lines as thin strips
+    function strip(a, b, width, color) {
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const m = new T.Mesh(new T.PlaneGeometry(len, width), new T.MeshBasicMaterial({ color }));
+      m.rotation.x = -Math.PI / 2;
+      m.rotation.z = Math.atan2(b[1] - a[1], b[0] - a[0]);
+      m.position.copy(P((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0.04));
+      scene.add(m);
+    }
+    {
+      const m = F.field.midfield_half_diagonal, c = m / 2, lz = half - F.field.load_zone_size, tw = F.field.tape_width || 1;
+      const d = [[0, m], [m, 0], [0, -m], [-m, 0], [0, m]];
+      for (let i = 0; i < 4; i++) strip(d[i], d[i + 1], tw, palette.tape);
+      for (const off of [-0.9, 0.9]) {
+        const o = off / Math.SQRT2;
+        strip([-lz + o, lz + o], [-c + o, c + o], 0.7, palette.tape);
+        strip([c + o, -c + o], [lz + o, -lz + o], 0.7, palette.tape);
+      }
+      strip([-lz, -lz], [-c, -c], tw, palette.tape);
+      strip([c, c], [lz, lz], tw, palette.tape);
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+        const col = sx < 0 ? palette.red : palette.blue;
+        strip([sx * half, sy * lz], [sx * lz, sy * lz], tw, col);
+        strip([sx * lz, sy * lz], [sx * lz, sy * half], tw, col);
+      }
+    }
+    // Goals: octagonal frustums
+    const gb = F.goal_base, rBase = gb.across_flats / 2 / Math.cos(Math.PI / 8), rTop = gb.top_width / 2 / Math.cos(Math.PI / 8);
+    for (const g of F.goals) {
+      const h = F.goal_types[g.type].height;
+      const mesh = new T.Mesh(new T.CylinderGeometry(rTop, rBase, h, 8, 1, false, Math.PI / 8), mat(g.color === 'black' ? palette.black : palette[g.color]));
+      mesh.position.copy(P(g.x, g.y, h / 2));
+      scene.add(mesh);
+      const hole = new T.Mesh(new T.CircleGeometry(gb.opening_diameter / 2, 20), new T.MeshBasicMaterial({ color: 0x111111 }));
+      hole.rotation.x = -Math.PI / 2;
+      hole.position.copy(P(g.x, g.y, h + 0.02));
+      scene.add(hole);
+    }
+    // Loaders: a tube on the wall
+    const ls = F.loader_shape;
+    for (const l of F.loaders) {
+      const tube = new T.Mesh(new T.CylinderGeometry(ls.tube_diameter / 2, ls.tube_diameter / 2, 22.97 - ls.bottom_opening_height, 16, 1, true),
+        mat('#dfe7ef', { transparent: true, opacity: 0.25, side: T.DoubleSide }));
+      tube.position.copy(P(l.x, l.y, ls.bottom_opening_height + (22.97 - ls.bottom_opening_height) / 2));
+      scene.add(tube);
+      const rim = new T.Mesh(new T.TorusGeometry(ls.tube_diameter / 2 + 0.2, 0.25, 6, 20), mat(palette[l.alliance]));
+      rim.rotation.x = Math.PI / 2;
+      rim.position.copy(P(l.x, l.y, 22.97));
+      scene.add(rim);
+      const mount = new T.Mesh(new T.BoxGeometry(ls.collision_depth, ls.bottom_opening_height, ls.width), mat('#30343b'));
+      mount.position.copy(P(l.x < 0 ? -half + ls.collision_depth / 2 : half - ls.collision_depth / 2, l.y, ls.bottom_opening_height / 2));
+      scene.add(mount);
+    }
+    // Toggles: three-sided bars on top of the perimeter
+    const toggleMeshes = F.toggles.map(t => {
+      const ts = F.toggle_shape, r = ts.triangle_height * 2 / 3;
+      const pivot = new T.Group();
+      pivot.position.copy(P(t.axis === 'x' ? t.x : t.x + Math.sign(t.x) * 1.0, t.axis === 'x' ? t.y + Math.sign(t.y) * 1.0 : t.y, ts.axis_height));
+      const spin = new T.Group();
+      pivot.add(spin);
+      // Three faces around the axis; face k's outward normal is at 120 * k degrees from "up and into the field"
+      t.faces.forEach((color, k) => {
+        const face = new T.Mesh(new T.PlaneGeometry(ts.length, r * Math.sqrt(3)), mat(palette[color], { side: T.DoubleSide }));
+        const holder = new T.Group();
+        holder.rotation.x = -k * 2 * Math.PI / 3;
+        face.position.set(0, r / 2, 0);
+        face.rotation.x = -Math.PI / 2;
+        holder.add(face);
+        spin.add(holder);
+      });
+      // Orient: local x along the wall, and face 0 pointing up and into the field
+      const inward = t.axis === 'x' ? -Math.sign(t.y) : -Math.sign(t.x);
+      if (t.axis === 'y') pivot.rotation.y = Math.PI / 2;
+      pivot.userData = { spin, base: inward * (t.axis === 'x' ? 1 : -1) * Math.PI / 4 };
+      scene.add(pivot);
+      return pivot;
+    });
+
+    // Scoring Objects
+    const pin = F.pin, cup = F.cup;
+    const pinBottomH = pin.nest_depth, pinTopH = pin.height - pin.flange_top;
+    function makePin(o) {
+      const g = new T.Group();
+      const bottom = new T.Mesh(new T.CylinderGeometry(pin.body_diameter / 2, pin.tip_diameter / 2, pinBottomH, 6), mat(palette[o.bottom]));
+      bottom.position.y = pinBottomH / 2;
+      const flange = new T.Mesh(new T.CylinderGeometry(pin.flange_diameter / 2, pin.flange_diameter / 2, pin.flange_top - pinBottomH, 6), mat(palette[o.bottom]));
+      flange.position.y = (pinBottomH + pin.flange_top) / 2;
+      const top = new T.Mesh(new T.CylinderGeometry(pin.tip_diameter / 2, pin.body_diameter / 2, pinTopH, 6), mat(palette[o.top]));
+      top.position.y = pin.flange_top + pinTopH / 2;
+      g.add(bottom, flange, top);
+      return g;
+    }
+    function makeCup(o) {
+      const g = new T.Group(), hh = cup.height / 2;
+      const opaque = mat('#3d424a'), clear = mat('#e8eef5', { transparent: true, opacity: 0.35, depthWrite: false });
+      const lower = new T.Mesh(new T.CylinderGeometry(cup.waist_diameter / 2, cup.diameter / 2, hh, 12, 1, true), o.opaqueUp ? clear : opaque);
+      lower.material.side = T.DoubleSide;
+      lower.position.y = hh / 2;
+      const upper = new T.Mesh(new T.CylinderGeometry(cup.diameter / 2, cup.waist_diameter / 2, hh, 12, 1, true), o.opaqueUp ? opaque : clear);
+      upper.material.side = T.DoubleSide;
+      upper.position.y = hh * 1.5;
+      g.add(lower, upper);
+      return g;
+    }
+    const objMeshes = G.objects.map((o, id) => {
+      const desc = { pin: o[0] === 1, bottom: o[1], top: o[2], opaqueUp: o[3] === 1 };
+      const m = desc.pin ? makePin(desc) : makeCup(desc);
+      m.visible = false;
+      scene.add(m);
+      return m;
+    });
+
+    // Robot: its rectangles, a lift carriage at the lift height, and the claw
+    const robot = new T.Group();
+    const rh = (M && M.robot && M.robot.height) || 14;
+    const bodyMat = mat(palette.robot, { transparent: true, opacity: 0.55 });
+    for (const r of shapeRects) {
+      const box = new T.Mesh(new T.BoxGeometry(r.x1 - r.x0, rh * 0.55, r.y1 - r.y0), bodyMat);
+      box.position.set((r.x0 + r.x1) / 2, rh * 0.55 / 2 + 0.6, -(r.y0 + r.y1) / 2);
+      robot.add(box);
+    }
+    const frontY = Math.max(...shapeRects.map(r => r.y1));
+    const nose = new T.Mesh(new T.ConeGeometry(1.2, 3, 12), mat(palette.robot));
+    nose.rotation.x = -Math.PI / 2;
+    nose.position.set(0, rh * 0.55 + 1.2, -frontY + 1.5);
+    robot.add(nose);
+    const clawY = M && M.claw ? M.claw.y : -size / 2;
+    const carriage = new T.Mesh(new T.BoxGeometry(5, 0.8, 1.2), mat('#555b66'));
+    robot.add(carriage);
+    const clawMark = new T.Mesh(new T.TorusGeometry(1.4, 0.3, 6, 16), mat(css('--good')));
+    clawMark.rotation.x = Math.PI / 2;
+    robot.add(clawMark);
+    scene.add(robot);
+    const ghost = new T.Mesh(new T.BoxGeometry(size, 0.5, size), new T.MeshBasicMaterial({ color: hex(palette.belief), wireframe: true }));
+    scene.add(ghost);
+
+    // Driven path
+    const pathPts = S.map(s => P(s[1], s[2], 0.3));
+    const pathGeo = new T.BufferGeometry().setFromPoints(pathPts);
+    const pathLine = new T.Line(pathGeo, new T.LineBasicMaterial({ color: hex(palette.robot) }));
+    scene.add(pathLine);
+
+    function update() {
+      const s = S[index];
+      robot.position.copy(P(s[1], s[2], 0));
+      robot.rotation.y = -s[3] * D2R;
+      const lift = s[13] || 0;
+      carriage.position.set(0, lift + (M && M.claw ? M.claw.grip_height : 2), -clawY);
+      clawMark.position.set(M && M.claw ? M.claw.x || 0 : 0, lift + (M && M.claw ? M.claw.grip_height : 2), -clawY);
+      clawMark.material.color = hex(css(s[14] ? '--good' : '--muted'));
+      ghost.position.copy(P(s[4], s[5], 0.25));
+      ghost.rotation.y = -s[6] * D2R;
+      pathGeo.setDrawRange(0, index + 1);
+      const visible = new Set();
+      for (const o of objectsAt(index)) {
+        const m = objMeshes[o.id];
+        visible.add(o.id);
+        m.visible = true;
+        if (o.lying) {
+          const a = o.angle * D2R, dir = P(Math.sin(a), Math.cos(a), 0).normalize();
+          m.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), dir);
+          m.position.copy(P(o.x - Math.sin(a) * pin.height / 2, o.y - Math.cos(a) * pin.height / 2, pin.lying_radius));
+        } else {
+          m.quaternion.identity();
+          m.position.copy(P(o.x, o.y, o.z));
+        }
+      }
+      objMeshes.forEach((m, id) => { if (!visible.has(id)) m.visible = false; });
+      toggleMeshes.forEach((pivot, i) => {
+        pivot.userData.spin.rotation.x = pivot.userData.base + toggleAngle(i, index) * D2R;
+      });
+    }
+    function size3d() {
+      const w = host.clientWidth || 600;
+      renderer.setSize(w, w, false);
+      camera.aspect = 1;
+      camera.updateProjectionMatrix();
+    }
+    function loop() {
+      if (!three || host.style.display === 'none') { three.running = false; return; }
+      controls.update();
+      renderer.render(scene, camera);
+      requestAnimationFrame(loop);
+    }
+    three = { update, size3d, loop, refreshPalette, running: false };
+  }
+
+  // ==========================================================================
+  // SIDE CARDS
+  // ==========================================================================
+  const eventsEl = document.getElementById('events');
+  let eventItems = [];
+  if (G) {
+    document.getElementById('scoreCard').hidden = false;
+    document.getElementById('eventsCard').hidden = false;
+    document.getElementById('loadsCard').hidden = !skills;
+    document.getElementById('scoreTitle').textContent = skills ? 'Skills score' : 'Autonomous Period score';
+    eventItems = G.events.map(([t, text]) => {
+      const li = document.createElement('li');
+      const rule = /^(Start \(|SG\d|RSC|matchLoad\(\) refused)/.test(text) || /refused|SG\d/.test(text);
+      if (rule) li.classList.add('rule');
+      li.innerHTML = `<span class="t">${fmt(t, 2)}</span><span></span>`;
+      li.lastChild.textContent = text;
+      li.addEventListener('click', () => { setIndexByTime(t); simTime = S[index][0]; draw(); });
+      eventsEl.appendChild(li);
+      return { t, li };
+    });
+    if (!eventItems.length) eventsEl.innerHTML = '<li><span></span><span>Nothing happened to the Field yet.</span></li>';
+  }
+  function pips(n, total, cls) {
+    let out = '<div class="pips">';
+    for (let i = 0; i < total; i++) out += `<i class="pip ${cls} ${i < n ? 'on' : ''}"></i>`;
+    return out + '</div>';
+  }
+  function updateCards() {
+    if (!G) return;
+    const t = S[index][0], atEnd = index >= S.length - 1;
+    const sc = lastAt(G.scoreTimeline, t) || [0, 0, 0, 0];
+    const final = G.score;
+    const el = document.getElementById('scoreNow');
+    if (skills) {
+      const v = atEnd ? final.skills : sc[3];
+      el.innerHTML = `<span class="big">${fmt(v, 0)}</span><span class="small">${atEnd ? 'final' : 'at ' + fmt(t, 2) + ' s'}</span>`;
+    } else {
+      const r = atEnd ? final.red : sc[1], b = atEnd ? final.blue : sc[2];
+      const bonus = r > b ? 'red gets the Autonomous Bonus' : b > r ? 'blue gets the Autonomous Bonus' : 'tie: 6 each';
+      el.innerHTML = `<span class="big red">${fmt(r, 0)}</span><span class="big blue">${fmt(b, 0)}</span><span class="small">${bonus}</span>`;
+    }
+    const status = [];
+    const dot = c => `<i class="dot" style="background:${c}"></i>`;
+    F.toggles.forEach((tg, i) => { const c = toggleColor(i, index); status.push(`<span class="chip">${dot(colorVar(c))}${tg.quadrant} Toggle ${c}</span>`); });
+    if (atEnd) {
+      if (final.midfield) status.push(`<span class="chip">${dot(css('--good'))}in the Midfield${skills ? ' (+8)' : ''}</span>`);
+      if (!skills) {
+        status.push(`<span class="chip">AWP: ${final.awpHalves}/${final.awpNeedHalves} halves, ${final.awpGoals}/${final.awpNeedGoals} Goals${final.perimeter ? ', touching perimeter' : ''}</span>`);
+        if (final.crossedLine) status.push(`<span class="chip warn">crossed the Autonomous Line</span>`);
+      }
+    }
+    document.getElementById('robotStatus').innerHTML = status.join('');
+    const lines = document.getElementById('scoreLines');
+    lines.innerHTML = atEnd ? final.lines.map(l => `<li></li>`).join('') : '';
+    if (atEnd) [...lines.children].forEach((li, i) => { li.textContent = final.lines[i]; });
+    if (skills) {
+      const start = G.loadsStart, now = lastAt(G.loadsLeft, t) || [0, start[0], start[1], start[2]];
+      document.getElementById('loads').innerHTML =
+        `<span>red/yellow Pins</span>${pips(now[1], start[0], 'red')}<span>${now[1]}</span>` +
+        `<span>blue/yellow Pins</span>${pips(now[2], start[1], 'blue')}<span>${now[2]}</span>` +
+        `<span>Cups</span>${pips(now[3], start[2], 'cup')}<span>${now[3]}</span>`;
+    }
+    let current = null;
+    for (const e of eventItems) {
+      e.li.classList.toggle('past', e.t <= t + 1e-9);
+      e.li.classList.remove('now');
+      if (e.t <= t + 1e-9) current = e;
+    }
+    if (current) current.li.classList.add('now');
+  }
+
+  // ==========================================================================
+  // DRAW, PLAYBACK
+  // ==========================================================================
+  let mode3d = false;
+  function draw() {
+    const s = S[index];
+    if (mode3d && three) three.update(); else draw2d();
     document.getElementById('clock').textContent = fmt(s[0], 2) + ' / ' + fmt(S[S.length - 1][0], 2) + ' s';
     slider.value = index;
     const err = Math.hypot(s[4] - s[1], s[5] - s[2]);
@@ -224,7 +730,8 @@ const SIM = /*SIM_DATA*/null;
       `<span class="k">RW thinks</span><span>x ${fmt(s[4])}  y ${fmt(s[5])}  h ${fmt(s[6])}°</span>` +
       (hasMcl ? `<span class="k">MCL</span><span>${s[8] ? 'x ' + fmt(s[9]) + '  y ' + fmt(s[10]) : 'off'}</span>` : '') +
       `<span class="k">Off by</span><span class="${err > 2 ? 'warn' : ''}">${fmt(err, 2)} in, ${fmt(herr)}°</span>` +
-      `<span class="k">Motion</span><span>${s[7] ? 'running' : 'idle'}</span>`;
+      `<span class="k">Motion</span><span>${s[7] ? 'running' : 'idle'}</span>` +
+      (G ? `<span class="k">Lift</span><span>${fmt(s[13] || 0)} in</span><span class="k">Claw</span><span>${s[14] ? 'closed' : 'open'}</span>` : '');
     const bar = (id, v) => {
       const el = document.getElementById(id);
       const w = Math.min(Math.abs(v) / 12, 1) * 50;
@@ -234,6 +741,7 @@ const SIM = /*SIM_DATA*/null;
     bar('lbar', s[11]); bar('rbar', s[12]);
     document.getElementById('lv').textContent = fmt(s[11]) + ' V';
     document.getElementById('rv').textContent = fmt(s[12]) + ' V';
+    updateCards();
   }
 
   const finished = SIM.reason !== 'time limit';
@@ -277,8 +785,51 @@ const SIM = /*SIM_DATA*/null;
       simTime = S[index][0]; draw();
     }
   });
-  window.addEventListener('resize', resize);
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
+
+  // View switching
+  const btn2d = document.getElementById('view2dBtn'), btn3d = document.getElementById('view3dBtn');
+  const host3d = document.getElementById('view3d'), hint = document.getElementById('viewHint');
+  function setView(want3d) {
+    if (want3d && !three) {
+      try { build3d(); } catch (err) { console.error(err); hint.textContent = '3D view failed to start'; want3d = false; }
+    }
+    mode3d = want3d && !!three;
+    btn2d.setAttribute('aria-pressed', String(!mode3d));
+    btn3d.setAttribute('aria-pressed', String(mode3d));
+    canvas.style.display = mode3d ? 'none' : 'block';
+    host3d.style.display = mode3d ? 'block' : 'none';
+    hint.textContent = mode3d ? 'Drag to orbit, scroll to zoom, right-drag to pan' : '';
+    try { localStorage.setItem('rw-sim-view', mode3d ? '3d' : '2d'); } catch (e) {}
+    if (mode3d) { three.size3d(); if (!three.running) { three.running = true; requestAnimationFrame(three.loop); } }
+    else resize();
+    draw();
+  }
+  btn2d.addEventListener('click', () => setView(false));
+  btn3d.addEventListener('click', () => setView(true));
+  let threeReady = false;
+  function loadScript(src) {
+    return new Promise((ok, fail) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = fail; document.head.appendChild(s); });
+  }
+  if (G) {
+    btn3d.disabled = true;
+    hint.textContent = 'Loading 3D view…';
+    loadScript('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js')
+      .then(() => loadScript('https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js'))
+      .then(() => {
+        threeReady = true;
+        btn3d.disabled = false;
+        hint.textContent = '';
+        let saved = null;
+        try { saved = localStorage.getItem('rw-sim-view'); } catch (e) {}
+        if (saved === '3d') setView(true);
+      })
+      .catch(() => { hint.textContent = '3D view needs an internet connection; the top view works offline'; });
+  } else {
+    document.getElementById('viewBar').style.display = 'none';
+  }
+
+  window.addEventListener('resize', () => { if (mode3d && three) three.size3d(); else resize(); });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (three) three.refreshPalette(); draw(); });
   resize();
 })();
 </script>

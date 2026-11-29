@@ -1,0 +1,194 @@
+{
+  "name": "V5RC Override (2026-27)",
+  "source": "VEX V5RC Override Game Manual v2.1, Appendix A drawings (Pin, Cup, Goal, Toggle, Loader specifications, Field Element and Scoring Object Locations) and the Scoring / SG / RSC rules",
+  "units": "Inches. Field-centered: (0, 0) is the field center, +x is toward the blue Alliance Station (right in the audience view), +y is the far wall (top of the audience view). Headings are compass degrees, 0 = +y, clockwise.",
+  "notes": [
+    "Positions are the manual's corner-origin drawing coordinates minus 70.20.",
+    "Values marked 'estimated' are not dimensioned in the manual and were judged from its figures."
+  ],
+
+  "field": {
+    "half": 70.2,
+    "wall_height": 11.54,
+    "tile": 23.4,
+    "midfield_half_diagonal": 23.55,
+    "tape_width": 1.0,
+    "tape_width_note": "estimated (only the 2.5 in Autonomous Line pair width is dimensioned)",
+    "autonomous_line_width": 2.5,
+    "load_zone_size": 23.1
+  },
+
+  "pin": {
+    "height": 6.5,
+    "flange_diameter": 3.16,
+    "body_diameter": 2.35,
+    "tip_diameter": 1.4,
+    "nest_depth": 2.93,
+    "flange_top": 3.13,
+    "lying_radius": 1.18,
+    "lying_half_length": 2.15
+  },
+  "cup": {
+    "height": 6.48,
+    "diameter": 3.16,
+    "waist_diameter": 2.32
+  },
+
+  "goal_types": {
+    "alliance": { "height": 3.25 },
+    "short": { "height": 5.77 },
+    "tall": { "height": 8.77 }
+  },
+  "goal_base": { "across_flats": 5.61, "corner_radius": 3.22, "top_width": 3.49, "opening_diameter": 2.37, "collision_radius": 2.9 },
+
+  "quadrants": [
+    { "id": "bottom", "color": "red",  "toggle": "T_bottom", "goals": ["R1", "N_bottom"] },
+    { "id": "left",   "color": "red",  "toggle": "T_left",   "goals": ["R2", "N_left"] },
+    { "id": "top",    "color": "blue", "toggle": "T_top",    "goals": ["B1", "N_top"] },
+    { "id": "right",  "color": "blue", "toggle": "T_right",  "goals": ["B2", "N_right"] }
+  ],
+
+  "goals": [
+    { "id": "C",        "type": "tall",     "color": "black", "x": 0,      "y": 0,      "quadrant": "midfield" },
+    { "id": "R1",       "type": "alliance", "color": "red",   "x": -23.55, "y": -47.1,  "quadrant": "bottom" },
+    { "id": "N_bottom", "type": "short",    "color": "black", "x": 23.55,  "y": -47.1,  "quadrant": "bottom" },
+    { "id": "R2",       "type": "alliance", "color": "red",   "x": -47.1,  "y": -23.55, "quadrant": "left" },
+    { "id": "N_left",   "type": "short",    "color": "black", "x": -47.1,  "y": 23.55,  "quadrant": "left" },
+    { "id": "B1",       "type": "alliance", "color": "blue",  "x": 23.55,  "y": 47.1,   "quadrant": "top" },
+    { "id": "N_top",    "type": "short",    "color": "black", "x": -23.55, "y": 47.1,   "quadrant": "top" },
+    { "id": "B2",       "type": "alliance", "color": "blue",  "x": 47.1,   "y": 23.55,  "quadrant": "right" },
+    { "id": "N_right",  "type": "short",    "color": "black", "x": 47.1,   "y": -23.55, "quadrant": "right" }
+  ],
+
+  "toggles": [
+    { "id": "T_bottom", "quadrant": "bottom", "x": 0,     "y": -70.2, "axis": "x", "faces": ["yellow", "blue", "red"] },
+    { "id": "T_left",   "quadrant": "left",   "x": -70.2, "y": 0,     "axis": "y", "faces": ["yellow", "blue", "red"] },
+    { "id": "T_top",    "quadrant": "top",    "x": 0,     "y": 70.2,  "axis": "x", "faces": ["yellow", "red", "blue"] },
+    { "id": "T_right",  "quadrant": "right",  "x": 70.2,  "y": 0,     "axis": "y", "faces": ["yellow", "red", "blue"] }
+  ],
+  "toggle_shape": {
+    "length": 25.99,
+    "triangle_height": 2.03,
+    "axis_height": 12.2,
+    "axis_height_note": "estimated: the manual gives 13.20 in to the top of the Toggle and a 2.03 in tall triangle",
+    "set_tolerance_deg": 12,
+    "faces_note": "faces[0] faces up and into the field at the start (yellow, per the Toggle Starting Orientation drawing). Turning the Toggle +120 degrees shows the next face. Red-side Toggles start with red facing out, blue-side with blue facing out; the order of the third face is estimated."
+  },
+
+  "loaders": [
+    { "id": "L_red_bottom",   "alliance": "red",  "x": -68.33, "y": -58.77 },
+    { "id": "L_red_top",  "alliance": "red",  "x": -68.33, "y": 58.77 },
+    { "id": "L_blue_bottom",  "alliance": "blue", "x": 68.33,  "y": -58.77 },
+    { "id": "L_blue_top", "alliance": "blue", "x": 68.33,  "y": 58.77 }
+  ],
+  "loader_shape": {
+    "depth": 3.74,
+    "width": 4.02,
+    "tube_diameter": 3.39,
+    "bottom_opening_height": 3.25,
+    "collision_depth": 1.2,
+    "collision_note": "estimated: only the mount against the wall blocks robots; the bottom opening is where Robots take Match Loads out (SG11d)"
+  },
+
+  "layout": {
+    "modes_note": "Every entry is used in both match and skills unless 'modes' says otherwise. RSC4c: all Goals start empty in Skills.",
+    "stacks": [
+      { "x": -26.7, "y": -68.62, "items": [{ "type": "cup", "up": "opaque" }] },
+      { "x": -23.55, "y": -68.62, "items": [{ "type": "cup", "up": "opaque" }, { "type": "pin", "bottom": "yellow", "top": "yellow" }] },
+      { "x": -20.38, "y": -68.62, "items": [{ "type": "cup", "up": "opaque" }] },
+      { "x": 20.38, "y": -68.62, "items": [{ "type": "cup", "up": "opaque" }] },
+      { "x": 23.55, "y": -68.62, "items": [{ "type": "cup", "up": "opaque" }, { "type": "pin", "bottom": "yellow", "top": "yellow" }] },
+      { "x": 26.7, "y": -68.62, "items": [{ "type": "cup", "up": "opaque" }] },
+
+      { "x": -26.7, "y": 68.62, "items": [{ "type": "cup", "up": "opaque" }] },
+      { "x": -23.55, "y": 68.62, "items": [{ "type": "cup", "up": "opaque" }, { "type": "pin", "bottom": "yellow", "top": "yellow" }] },
+      { "x": -20.38, "y": 68.62, "items": [{ "type": "cup", "up": "opaque" }] },
+      { "x": 20.38, "y": 68.62, "items": [{ "type": "cup", "up": "opaque" }] },
+      { "x": 23.55, "y": 68.62, "items": [{ "type": "cup", "up": "opaque" }, { "type": "pin", "bottom": "yellow", "top": "yellow" }] },
+      { "x": 26.7, "y": 68.62, "items": [{ "type": "cup", "up": "opaque" }] },
+
+      { "x": -68.62, "y": -26.7, "items": [{ "type": "cup", "up": "opaque" }] },
+      { "x": -68.62, "y": -23.55, "items": [{ "type": "cup", "up": "opaque" }, { "type": "pin", "bottom": "yellow", "top": "yellow" }] },
+      { "x": -68.62, "y": -20.38, "items": [{ "type": "cup", "up": "opaque" }] },
+      { "x": -68.62, "y": 20.38, "items": [{ "type": "cup", "up": "opaque" }] },
+      { "x": -68.62, "y": 23.55, "items": [{ "type": "cup", "up": "opaque" }, { "type": "pin", "bottom": "yellow", "top": "yellow" }] },
+      { "x": -68.62, "y": 26.7, "items": [{ "type": "cup", "up": "opaque" }] },
+
+      { "x": 68.62, "y": -26.7, "items": [{ "type": "cup", "up": "opaque" }] },
+      { "x": 68.62, "y": -23.55, "items": [{ "type": "cup", "up": "opaque" }, { "type": "pin", "bottom": "yellow", "top": "yellow" }] },
+      { "x": 68.62, "y": -20.38, "items": [{ "type": "cup", "up": "opaque" }] },
+      { "x": 68.62, "y": 20.38, "items": [{ "type": "cup", "up": "opaque" }] },
+      { "x": 68.62, "y": 23.55, "items": [{ "type": "cup", "up": "opaque" }, { "type": "pin", "bottom": "yellow", "top": "yellow" }] },
+      { "x": 68.62, "y": 26.7, "items": [{ "type": "cup", "up": "opaque" }] },
+
+      { "x": -47.1, "y": -47.1, "items": [{ "type": "cup", "up": "clear" }, { "type": "pin", "bottom": "yellow", "top": "yellow" }] },
+      { "x": -23.55, "y": -23.55, "items": [{ "type": "cup", "up": "clear" }, { "type": "pin", "bottom": "yellow", "top": "yellow" }] },
+      { "x": 23.55, "y": 23.55, "items": [{ "type": "cup", "up": "clear" }, { "type": "pin", "bottom": "yellow", "top": "yellow" }] },
+      { "x": 47.1, "y": 47.1, "items": [{ "type": "cup", "up": "clear" }, { "type": "pin", "bottom": "yellow", "top": "yellow" }] },
+
+      { "x": 0, "y": 23.55, "items": [{ "type": "cup", "up": "clear" }, { "type": "pin", "bottom": "red", "top": "blue" }] },
+      { "x": 23.55, "y": 0, "items": [{ "type": "cup", "up": "clear" }, { "type": "pin", "bottom": "red", "top": "blue" }] },
+      { "x": -23.55, "y": 0, "items": [{ "type": "cup", "up": "clear" }, { "type": "pin", "bottom": "blue", "top": "red" }] },
+      { "x": 0, "y": -23.55, "items": [{ "type": "cup", "up": "clear" }, { "type": "pin", "bottom": "blue", "top": "red" }] },
+
+      { "x": -47.1, "y": 47.1, "items": [{ "type": "cup", "up": "clear" }] },
+      { "x": -23.55, "y": 23.55, "items": [{ "type": "cup", "up": "clear" }] },
+      { "x": 23.55, "y": -23.55, "items": [{ "type": "cup", "up": "clear" }] },
+      { "x": 47.1, "y": -47.1, "items": [{ "type": "cup", "up": "clear" }] }
+    ],
+    "lying_pins_note": "Four Pins lie around each Cup on the Autonomous Line. 'angle' is the compass direction the 'top' half points. Distance from the Cup center is estimated from Figure FO-2.",
+    "lying_pins": [
+      { "around": [-47.1, 47.1], "offset": 4.0, "pins": [
+        { "angle": 0, "bottom": "yellow", "top": "blue" }, { "angle": 90, "bottom": "yellow", "top": "blue" },
+        { "angle": 180, "bottom": "yellow", "top": "red" }, { "angle": 270, "bottom": "yellow", "top": "red" } ] },
+      { "around": [-23.55, 23.55], "offset": 4.0, "pins": [
+        { "angle": 0, "bottom": "yellow", "top": "blue" }, { "angle": 90, "bottom": "yellow", "top": "blue" },
+        { "angle": 180, "bottom": "yellow", "top": "red" }, { "angle": 270, "bottom": "yellow", "top": "red" } ] },
+      { "around": [23.55, -23.55], "offset": 4.0, "pins": [
+        { "angle": 0, "bottom": "yellow", "top": "blue" }, { "angle": 90, "bottom": "yellow", "top": "blue" },
+        { "angle": 180, "bottom": "yellow", "top": "red" }, { "angle": 270, "bottom": "yellow", "top": "red" } ] },
+      { "around": [47.1, -47.1], "offset": 4.0, "pins": [
+        { "angle": 0, "bottom": "yellow", "top": "blue" }, { "angle": 90, "bottom": "yellow", "top": "blue" },
+        { "angle": 180, "bottom": "yellow", "top": "red" }, { "angle": 270, "bottom": "yellow", "top": "red" } ] }
+    ],
+    "goal_pins_note": "Head-to-Head only: a yellow/yellow Pin starts Placed in each neutral Goal (Scoring Object Locations drawing). Skills Goals start empty (RSC4c).",
+    "goal_pins": [
+      { "goal": "C", "modes": ["match"], "bottom": "yellow", "top": "yellow" },
+      { "goal": "N_bottom", "modes": ["match"], "bottom": "yellow", "top": "yellow" },
+      { "goal": "N_left", "modes": ["match"], "bottom": "yellow", "top": "yellow" },
+      { "goal": "N_top", "modes": ["match"], "bottom": "yellow", "top": "yellow" },
+      { "goal": "N_right", "modes": ["match"], "bottom": "yellow", "top": "yellow" }
+    ]
+  },
+
+  "preload": {
+    "note": "SG5: red Preloads are red/yellow Pins, blue are blue/yellow. RSC2c: Skills uses a red/yellow Preload. Which half is up is the team's choice; yellow up is the default.",
+    "red": { "bottom": "red", "top": "yellow" },
+    "blue": { "bottom": "blue", "top": "yellow" }
+  },
+
+  "match_loads": {
+    "note": "Loaders start empty and the robot code adds Match Loads with matchLoad() (include/match-load.h). SG11a: none during the Head-to-Head Autonomous Period. RSC2d/e: in Skills, any time, only through the red Loaders. RSC4b: 3 red/yellow Pins, 4 blue/yellow Pins and 7 Cups. src/match-load.cpp keeps the same counts on the robot.",
+    "drop_delay_s": 0.3,
+    "drop_delay_note": "estimated: how long a Match Load takes to fall to the bottom of the Loader tube",
+    "skills": {
+      "loaders": ["L_red_bottom", "L_red_top"],
+      "red_yellow_pins": 3,
+      "blue_yellow_pins": 4,
+      "cups": 7
+    },
+    "match_per_alliance_note": "Head-to-Head (Field Overview): 10 Cups and 10 alliance/yellow Pins per Alliance plus 2 yellow/yellow Pins, Driver Controlled Period only, so the Autonomous simulation never uses them."
+  },
+
+  "scoring": {
+    "alliance_pin_half": 5,
+    "yellow_pin_half": 10,
+    "robot_in_midfield": 8,
+    "autonomous_bonus": 12,
+    "autonomous_bonus_tie": 6,
+    "awp": { "pin_halves": 6, "goals": 2, "halves_per_goal": 2 },
+    "awp_qualifying_event": { "pin_halves": 7, "goals": 3, "halves_per_goal": 2 },
+    "max_pins_possessed": 1,
+    "max_cups_possessed": 1
+  }
+}

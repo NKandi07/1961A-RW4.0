@@ -40,7 +40,7 @@ EXCLUDE_SRC_FROM_LIB+=$(filter %.cpp,$(RW_USER_FILES))
 # RW's headers, the make settings that link RW with the robot's code, and the simulator (sim/rw has
 # RW's code for it, since the library only runs on the robot)
 TEMPLATE_FILES=$(INCDIR)/rw/*.h $(FWDIR)/rw-template.mk
-TEMPLATE_FILES+=$(ROOT)/sim/*.sh $(ROOT)/sim/*.cpp $(ROOT)/sim/*.h $(ROOT)/sim/*.html $(ROOT)/sim/.gitignore $(ROOT)/sim/pros/*.h $(ROOT)/sim/rw/*.cpp
+TEMPLATE_FILES+=$(ROOT)/sim/*.sh $(ROOT)/sim/*.cpp $(ROOT)/sim/*.h $(ROOT)/sim/*.html $(ROOT)/sim/.gitignore $(ROOT)/sim/pros/*.h $(ROOT)/sim/rw/*.cpp $(ROOT)/sim/field/*.json
 CREATE_TEMPLATE_FLAGS=$(foreach file,$(RW_USER_FILES),--user "$(file)") --kernels "^4.2.1"
 
 # RW's shared code lives in ../src and ../include, next to the VEXcode version. rw/sync.sh copies it

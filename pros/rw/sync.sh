@@ -22,6 +22,8 @@ for file in ../sim/*.sh ../sim/*.cpp ../sim/*.h ../sim/*.html ../sim/.gitignore;
   cp -p "$file" sim/ || exit 1
 done
 cp -p ../sim/pros/*.h sim/pros/ || exit 1
+# The Override field data for the simulator's game (sim/game-sim.cpp)
+mkdir -p sim/field && cp -p ../sim/field/*.json sim/field/ || exit 1
 for file in ../src/*.cpp rw/*.cpp; do
   cp -p "$file" sim/rw/ || exit 1
 done

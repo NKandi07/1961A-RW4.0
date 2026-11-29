@@ -35,6 +35,26 @@ void exampleAuton2() {
   turnToAngle(90, 800, false);
   turnToAngle(180, 800, true);
 }*/
+/*
+void cascSet(int level, int Goaltype){
+  //Goal types:
+  // 1 = Alliance Goal (colored)
+  // 2 = Neutral Goal (uncolored)
+  // 3 = Center Goal (elevated)
+
+  // Level Types:
+  // 0 = First PIN on
+  // 1 = First Stack on
+  // 2 = Second Stack on
+  // 3 = Third Stack on
+  // I hope u get it by this point 
+
+  // Set the cascade position based on the level and goal type
+
+
+
+
+*/
 
 void southSideAuto(){
   toggle.setVelocity(100, pct);
@@ -76,7 +96,7 @@ void southSideAuto(){
 
 void southSkills(){
   setPose(0, 0, 0);
-    toggle.setVelocity(100, pct);
+  toggle.setVelocity(100, pct);
   toggle.spinFor(reverse, 2, rev);
   cascade.setPosition(0, deg); // Call while physically down
   wait(500, msec); //Brings piston down

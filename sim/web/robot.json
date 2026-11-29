@@ -1,0 +1,278 @@
+{
+  "generated": "by sim/web/build.js from custom/src/robot-config.cpp and sim/robot-mechanisms.json",
+  "devices": {
+    "left_chassis_rear": {
+      "type": "motor",
+      "port": 6,
+      "rpm": 600,
+      "reversed": true
+    },
+    "left_chassis_front": {
+      "type": "motor",
+      "port": 19,
+      "rpm": 600,
+      "reversed": true
+    },
+    "right_chassis_rear": {
+      "type": "motor",
+      "port": 3,
+      "rpm": 600,
+      "reversed": false
+    },
+    "right_chassis_front": {
+      "type": "motor",
+      "port": 10,
+      "rpm": 600,
+      "reversed": false
+    },
+    "right_casc2": {
+      "type": "motor",
+      "port": 0,
+      "rpm": 600,
+      "reversed": true
+    },
+    "right_casc1": {
+      "type": "motor",
+      "port": 1,
+      "rpm": 600,
+      "reversed": false
+    },
+    "left_casc1": {
+      "type": "motor",
+      "port": 9,
+      "rpm": 600,
+      "reversed": true
+    },
+    "right_toggle": {
+      "type": "motor",
+      "port": 2,
+      "rpm": 200,
+      "reversed": true
+    },
+    "left_toggle": {
+      "type": "motor",
+      "port": 8,
+      "rpm": 200,
+      "reversed": false
+    },
+    "left_chassis": {
+      "type": "motor_group",
+      "members": [
+        "left_chassis_rear",
+        "left_chassis_front"
+      ],
+      "rpm": 600
+    },
+    "right_chassis": {
+      "type": "motor_group",
+      "members": [
+        "right_chassis_rear",
+        "right_chassis_front"
+      ],
+      "rpm": 600
+    },
+    "cascade": {
+      "type": "motor_group",
+      "members": [
+        "right_casc1",
+        "right_casc2",
+        "left_casc1"
+      ],
+      "rpm": 600
+    },
+    "toggle": {
+      "type": "motor_group",
+      "members": [
+        "right_toggle",
+        "left_toggle"
+      ],
+      "rpm": 200
+    },
+    "example_piston": {
+      "type": "digital_out",
+      "port": 2
+    },
+    "toggle_piston": {
+      "type": "digital_out",
+      "port": 0
+    },
+    "claw_piston": {
+      "type": "digital_out",
+      "port": 1
+    },
+    "inertial_sensor": {
+      "type": "inertial",
+      "port": 7
+    },
+    "example_optical_sensor": {
+      "type": "optical",
+      "port": 4
+    },
+    "example_distance_sensor": {
+      "type": "distance",
+      "port": 5
+    },
+    "horizontal_tracker": {
+      "type": "rotation",
+      "port": 18
+    },
+    "vertical_tracker": {
+      "type": "rotation",
+      "port": 11
+    },
+    "front_sensor": {
+      "type": "distance",
+      "port": 12
+    },
+    "left_sensor": {
+      "type": "distance",
+      "port": 13
+    },
+    "right_sensor": {
+      "type": "distance",
+      "port": 14
+    },
+    "back_sensor": {
+      "type": "distance",
+      "port": 15
+    }
+  },
+  "drive": {
+    "left": "left_chassis",
+    "right": "right_chassis",
+    "imu": "inertial_sensor",
+    "horizontal_tracker": "horizontal_tracker",
+    "vertical_tracker": "vertical_tracker"
+  },
+  "settings": {
+    "cascade_min_height": -10000,
+    "cascade_max_height": 10000,
+    "distance_between_wheels": 9.75,
+    "wheel_distance_in": 7.469136533909733,
+    "distance_kp": 1.1,
+    "distance_ki": 0.15,
+    "distance_kd": 8,
+    "turn_kp": 0.785,
+    "turn_ki": 0,
+    "turn_kd": 5,
+    "heading_correction_kp": 0.25,
+    "heading_correction_ki": 0,
+    "heading_correction_kd": 3,
+    "cascade_kp": 0.1,
+    "cascade_ki": 0,
+    "cascade_kd": 0.5,
+    "using_horizontal_tracker": true,
+    "using_vertical_tracker": true,
+    "horizontal_tracker_dist_from_center": 2.5,
+    "vertical_tracker_dist_from_center": 0.5,
+    "horizontal_tracker_diameter": 2,
+    "vertical_tracker_diameter": 2,
+    "front_sensor_offsetX": 0,
+    "front_sensor_offsetY": 0,
+    "left_sensor_offsetX": 0,
+    "left_sensor_offsetY": 0,
+    "right_sensor_offsetX": 0,
+    "right_sensor_offsetY": 0,
+    "back_sensor_offsetX": 0,
+    "back_sensor_offsetY": 0,
+    "heading_correction": true,
+    "dir_change_start": true,
+    "dir_change_end": true,
+    "min_output": 10,
+    "max_slew_accel_fwd": 24,
+    "max_slew_decel_fwd": 24,
+    "max_slew_accel_rev": 24,
+    "max_slew_decel_rev": 24,
+    "chase_power": 2,
+    "imu_scale": 1,
+    "stall_exit_msec": 0,
+    "distance_reset_max_angle": 30,
+    "distance_reset_max_jump": 0,
+    "distance_reset_corner_margin": 0,
+    "mcl_particles": 200,
+    "mcl_max_range": 60,
+    "distance_sensor_delay_msec": 40,
+    "distance_sensor_scale": 1,
+    "drive_kS": 0.5,
+    "drive_kV": 0,
+    "drive_kA": 0,
+    "drive_motor_rpm": 600,
+    "profile_max_speed": 0,
+    "profile_max_accel": 90,
+    "profile_turn_speed": 360,
+    "profile_turn_accel": 1200,
+    "path_lookahead": 12,
+    "path_max_lateral_accel": 120,
+    "driver_curve": 0,
+    "driver_deadband": 3,
+    "strafe_distance_in": 0,
+    "RemoteControlCodeEnabled": true
+  },
+  "mechanisms": {
+    "ports_note": "Motor ports are VEX port numbers (PORT2 = 2): the first motor of the motor_group. The claw port is the 3-wire letter.",
+    "note": "How the simulator turns this robot's mechanism code into physical actions. Ports and devices come from custom/src/robot-config.cpp; sizes and ratios are ESTIMATED from the values used in custom/src/autonomous.cpp. Measure the real robot and correct them here.",
+    "robot": {
+      "length": 12.625,
+      "width": 12.625,
+      "height": 14,
+      "size_note": "12.625 in comes from the comment in southSkillsPart2(). Width assumed square. Height estimated.",
+      "shape_note": "Rectangles in the robot's frame (x = right, y = forward, inches). The back has a notch so a Goal can slide under the claw, like the aligner the routes back into.",
+      "shape": [
+        {
+          "x0": -6.31,
+          "y0": -4.2,
+          "x1": 6.31,
+          "y1": 6.31
+        },
+        {
+          "x0": -6.31,
+          "y0": -6.31,
+          "x1": -3.05,
+          "y1": -4.2
+        },
+        {
+          "x0": 3.05,
+          "y0": -6.31,
+          "x1": 6.31,
+          "y1": -4.2
+        }
+      ]
+    },
+    "drive": {
+      "inches_per_motor_rev": 5.08,
+      "note": "How far the real robot moves per drive motor turn. The code says wheel_distance_in = 7.47, but the comment in southSkillsPart2() measures about 0.68 real inches per driveTo inch, so 7.47 x 0.68 = 5.08. The simulated robot moves this far; the code still uses its own number, like on the field. Remove this once wheel_distance_in is fixed."
+    },
+    "lift": {
+      "name": "cascade",
+      "port": 2,
+      "inches_per_deg": 0.0082,
+      "max_height": 22,
+      "estimate_note": "Fitted so the routes' release heights clear what they score on: 525 deg puts a Pin just over a 3.25 in Alliance Goal, 900 clears a Goal holding one Pin, and 1700 clears a Goal with a Pin + Cup + Pin. 400 deg clears the 3.25 in Loader opening."
+    },
+    "claw": {
+      "name": "claw_piston",
+      "port": "B",
+      "open_when": true,
+      "x": 0,
+      "y": -7.6,
+      "reach": 2.6,
+      "grip_height": 2,
+      "place_tolerance": 1.2,
+      "starts_holding_preload": true,
+      "note": "On the back of the robot (the routes back into Goals and Loaders to grab and score). claw_piston.set(true) opens it, set(false) grabs. y = -7.6 puts the claw within 1.2 in of a Goal's center both right after the routes ram the aligner into it and after they drive 1.5 in forward."
+    },
+    "toggle_roller": {
+      "name": "toggle",
+      "port": 3,
+      "side": "front",
+      "reach": 5,
+      "max_angle_off_deg": 35,
+      "toggle_deg_per_motor_deg": -0.1667,
+      "note": "Estimated: 2 motor revolutions in reverse turn the field Toggle one face (120 deg), so two toggle.spinFor(reverse, 2, rev) calls turn a red-side Toggle from yellow to red, as the comment in southSkillsPart2() says."
+    }
+  },
+  "pre_auton_digital_off": [
+    "claw_piston",
+    "toggle_piston"
+  ]
+}

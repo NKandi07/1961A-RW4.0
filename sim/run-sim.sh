@@ -27,14 +27,14 @@ if [ -f project.pros ]; then
     esac
   done
   SOURCES=$(find src -name '*.cpp' ! -path 'src/rw/*' | sort)
-  "$CXX" -std=gnu++20 -O2 -w $CXXFLAGS -DRW_SIM_PROS -I sim/build/include -I sim/build/include/rw -I sim/build/pros -I sim/pros -I sim \
-    $SOURCES sim/rw/*.cpp sim/sim-engine.cpp sim/sim-main.cpp -o sim/build/rw-sim -pthread
+  "$CXX" -std=gnu++20 -O2 -w $CXXFLAGS -DRW_SIM -DRW_SIM_PROS -I sim/build/include -I sim/build/include/rw -I sim/build/pros -I sim/pros -I sim \
+    $SOURCES sim/rw/*.cpp sim/sim-engine.cpp sim/game-sim.cpp sim/sim-main.cpp -o sim/build/rw-sim -pthread
 else
   # Everything the robot runs, except src/vexcode/main.cpp (the simulator has its own main)
   SOURCES=""
   for file in src/*.cpp src/vexcode/*.cpp custom/src/*.cpp; do
     [ "$file" = "src/vexcode/main.cpp" ] || SOURCES="$SOURCES $file"
   done
-  "$CXX" -std=c++17 -O2 -w $CXXFLAGS -I include -I sim/vex -I sim $SOURCES sim/sim-engine.cpp sim/sim-main.cpp -o sim/build/rw-sim -pthread
+  "$CXX" -std=c++17 -O2 -w $CXXFLAGS -DRW_SIM -I include -I sim/vex -I sim $SOURCES sim/sim-engine.cpp sim/game-sim.cpp sim/sim-main.cpp -o sim/build/rw-sim -pthread
 fi
 sim/build/rw-sim "$@"
