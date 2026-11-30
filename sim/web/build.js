@@ -109,7 +109,13 @@ function seedRoutes(autonSrc, userSrc, routesJson) {
       const body = byName[used[i]].text;
       for (const f of funcs) if (!used.includes(f.name) && new RegExp(`\\b${f.name}\\s*\\(`).test(body)) used.push(f.name);
     }
-    const code = used.slice(1).map(n => byName[n].text).concat([byName[fn].text]).join('\n\n');
+    let code = used.slice(1).map(n => byName[n].text).concat([byName[fn].text]).join('\n\n');
+    // A route synced from Route Lab (sim/web/sync-from-web.js) is one marked block with its shared
+    // values and helpers: use the whole block
+    const src = autonSrc.replace(/\r\n?/g, '\n');
+    const begin = `// ==== Route Lab: "${name}" (synced from the web version; edit it there) ====\n`, end = `\n// ==== end of Route Lab: "${name}" ====`;
+    const b = src.indexOf(begin), e = src.indexOf(end);
+    if (b >= 0 && e > b) code = src.slice(b + begin.length, e);
     const r = (routesJson && routesJson[name]) || {};
     const start = Array.isArray(r.start) ? { x: r.start[0], y: r.start[1], heading: r.start[2] } : (r.start || { x: -35, y: -60, heading: 0 });
     routes.push({ id: slug(name), name, entry: fn, code, mode: r.mode || 'match', alliance: r.alliance || 'red', start });

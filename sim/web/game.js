@@ -39,13 +39,14 @@
     const hasLift = !!mech.lift, hasClaw = !!mech.claw, hasRoller = !!mech.toggle_roller;
     let liftInPerDeg = 0.0082, liftMax = 22;
     if (hasLift) { ports.lift = (mech.lift.port ?? 0) - 1; liftInPerDeg = mech.lift.inches_per_deg ?? 0.0082; liftMax = mech.lift.max_height ?? 22; }
-    let clawX = 0, clawY = -6.9, clawReach = 1.8, clawGrip = 2, placeTol = 1, clawStartsHolding = true;
+    let clawX = 0, clawY = -6.9, clawReach = 1.8, clawGrip = 2, placeTol = 1, clawStartsHolding = true, clawType = 'piston';
     if (hasClaw) {
       const c = mech.claw;
       ports.claw = (c.port || 'A').toUpperCase().charCodeAt(0) - 65;
       ports.clawOpenWhen = c.open_when ?? true;
       clawX = c.x ?? 0; clawY = c.y ?? -6.9; clawReach = c.reach ?? 1.8; clawGrip = c.grip_height ?? 2;
       placeTol = c.place_tolerance ?? 1; clawStartsHolding = c.starts_holding_preload ?? true;
+      clawType = c.type === 'ratchet' ? 'ratchet' : 'piston';
     }
     let rollerReach = 3, rollerMaxOff = 35 * PI / 180, rollerRatio = -0.1667;
     if (hasRoller) {
@@ -548,6 +549,7 @@
       driveTravelScale: (mech.drive && +mech.drive.travel_scale > 0) ? +mech.drive.travel_scale : 1,
       liftHeight: () => liftH,
       clawClosed: () => !clawWasOpen,
+      clawType: () => clawType,
       matchLoadsLeft: kind => (kind === 0 ? loadsRed : kind === 1 ? loadsBlue : loadsCups),
 
       start(x, y, h) {
@@ -603,7 +605,9 @@
         liftH = hasLift ? Math.max(0, Math.min(liftMax, input.liftMotorDeg * liftInPerDeg)) : 0;
         if (hasClaw) {
           if (input.clawOpen && !clawWasOpen && held >= 0) release();
-          if (!input.clawOpen && clawWasOpen && held < 0) grab();
+          // Piston claw: grabs only at the moment it closes. Ratchet claw: while closed and empty, its
+          // rollers take whatever comes into reach, even while driving, and center it like a grab
+          if (!input.clawOpen && held < 0 && (clawWasOpen || clawType === 'ratchet')) grab();
           clawWasOpen = input.clawOpen;
         }
         if (held >= 0) {

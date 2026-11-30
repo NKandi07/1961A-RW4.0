@@ -240,8 +240,70 @@
       for (let i = 0; i <= Math.min(toIndex, S.length - 1); i++) { const [x, y] = px(S[i][xi], S[i][yi]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
       ctx.stroke(); ctx.restore();
     }
+    // ---- Code coordinate grid ----
+    // The frame the route's own coordinates (x_pos, y_pos, moveToPoint targets) live in. During a
+    // replay it comes from the moment shown (each sample has RW's pose in both code and field terms),
+    // so it's right whatever the route's setPose says, and it moves when a setPose re-anchors
+    // odometry partway through. Before a run, it's the start pose with setPose(0, 0, 0).
+    let gridOn = true;
+    function codeFrame() {
+      if (SIM && SIM.samples.length && SIM.samples[0].length > 17) {
+        const s = SIM.samples[Math.min(index, SIM.samples.length - 1)];
+        const t = (s[6] - s[17]) * D2R, rx = s[15], ry = s[16];
+        return { t, x: s[4] - (rx * Math.cos(t) + ry * Math.sin(t)), y: s[5] - (-rx * Math.sin(t) + ry * Math.cos(t)) };
+      }
+      if (preview) return { t: preview.heading * D2R, x: preview.x, y: preview.y };
+      return null;
+    }
+    const codeToField = (f, cx, cy) => [f.x + cx * Math.cos(f.t) + cy * Math.sin(f.t), f.y - cx * Math.sin(f.t) + cy * Math.cos(f.t)];
+    const fieldToCode = (f, fx, fy) => { const dx = fx - f.x, dy = fy - f.y; return [dx * Math.cos(f.t) - dy * Math.sin(f.t), dx * Math.sin(f.t) + dy * Math.cos(f.t)]; };
+    function drawCodeGrid() {
+      const f = codeFrame();
+      if (!f) return;
+      const H = half(), step = 6, reach = 200;
+      const [x0, y0] = px(-H, H);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(x0, y0, 2 * H * scale, 2 * H * scale); ctx.clip();
+      const seg = (ax, ay, bx, by, color, width, alpha) => {
+        const [p, q] = [codeToField(f, ax, ay), codeToField(f, bx, by)];
+        ctx.globalAlpha = alpha; line([p, q], color, width);
+      };
+      const muted = css('--muted');
+      for (let k = -reach; k <= reach; k += step) {
+        if (k === 0) continue;
+        const major = k % 24 === 0;
+        seg(k, -reach, k, reach, muted, major ? 1 : 0.6, major ? 0.42 : 0.2);
+        seg(-reach, k, reach, k, muted, major ? 1 : 0.6, major ? 0.42 : 0.2);
+      }
+      // Axes: +x and +y of the code, through its (0, 0)
+      const xc = css('--hl-wait') || css('--warn'), yc = css('--good');
+      seg(-reach, 0, reach, 0, xc, 1.6, 0.9);
+      seg(0, -reach, 0, reach, yc, 1.6, 0.9);
+      ctx.globalAlpha = 1;
+      ctx.font = '600 10.5px ui-monospace, SFMono-Regular, Consolas, monospace';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const label = (cx, cy, text, color) => {
+        const [fx, fy] = codeToField(f, cx, cy);
+        if (Math.abs(fx) > H - 2 || Math.abs(fy) > H - 2) return;
+        const [qx, qy] = px(fx, fy), w = ctx.measureText(text).width + 6;
+        ctx.fillStyle = css('--panel'); ctx.globalAlpha = 0.8; ctx.fillRect(qx - w / 2, qy - 7, w, 14); ctx.globalAlpha = 1;
+        ctx.fillStyle = color; ctx.fillText(text, qx, qy);
+      };
+      for (let k = -144; k <= 144; k += 24) {
+        if (!k) continue;
+        label(k, 0, String(k), xc);
+        label(0, k, String(k), yc);
+      }
+      label(0, 0, '0,0', css('--text'));
+      // Which way is +x / +y, near the origin
+      label(13, -3.5, '+x', xc);
+      label(-3.5, 13, '+y', yc);
+      ctx.restore();
+    }
+
     function draw2d() {
       drawField(index);
+      if (gridOn) drawCodeGrid();
       if (ghost) {
         path(ghost, ghost.samples.length - 1, 1, 2, css('--ghost'), [3, 4], 2, 0.9);
         const g = ghost.samples[ghost.samples.length - 1];
@@ -462,6 +524,15 @@
       get index() { return index; },
       get data() { return SIM; },
       setPicking(fn) { onPick = fn; canvas.style.cursor = fn ? 'crosshair' : ''; },
+      setGrid(on) { gridOn = on; draw(); },
+      // Field and code coordinates under a point on the canvas (code ones null without a frame)
+      coordsAt(clientX, clientY) {
+        const rect = canvas.getBoundingClientRect();
+        const [x, y] = unpx(clientX - rect.left, clientY - rect.top);
+        if (Math.abs(x) > half() || Math.abs(y) > half()) return null;
+        const f = codeFrame();
+        return { field: [x, y], code: f ? fieldToCode(f, x, y) : null };
+      },
       toggleColor, objectsAt,
       async setView(want3d) {
         if (want3d && !three) {

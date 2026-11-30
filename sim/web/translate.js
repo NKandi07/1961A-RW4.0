@@ -66,6 +66,50 @@
     return lines.join('\n');
   }
 
+  // Finds bracket mistakes in the C++ itself, with the line they're on: an unclosed ( [ {, a closer
+  // with nothing to close, a closer of the wrong kind, or a statement that ends (;) inside an open
+  // parenthesis, like driveTo(6, 3000, true, 8;  (a for (;;) header is fine)
+  function checkBrackets(cpp) {
+    const src = blankAll(cpp.replace(/\r\n?/g, '\n'));
+    const names = { '(': 'parenthesis "("', '[': 'bracket "["', '{': 'brace "{"', ')': '")"', ']': '"]"', '}': '"}"' };
+    const pair = { ')': '(', ']': '[', '}': '{' }, close = { '(': ')', '[': ']', '{': '}' };
+    const stack = [], problems = [];
+    const lines = src.split('\n'), indent = n => (lines[n - 1] || '').match(/^[ \t]*/)[0].replace(/\t/g, '  ').length;
+    let line = 1, col = 0, suspect = null;
+    const callName = i => { let e = i; while (e > 0 && /\s/.test(src[e - 1])) e--; let b = e; while (b > 0 && /[\w.]/.test(src[b - 1])) b--; return src.slice(b, e); };
+    for (let i = 0; i < src.length; i++) {
+      const c = src[i];
+      if (c === '\n') { line++; col = 0; continue; }
+      col++;
+      if (c === '(' || c === '[' || c === '{') { stack.push({ c, line, col, name: c === '(' ? callName(i) : '' }); continue; }
+      if (c === ')' || c === ']' || c === '}') {
+        const top = stack[stack.length - 1];
+        if (!top || (top.c === '{' && c !== '}')) { problems.push({ line, message: `Extra ${names[c]}: there's nothing open for it to close.` }); return problems; }
+        if (top.c !== pair[c]) {
+          problems.push({ line, message: `Found ${names[c]} but the ${names[top.c]}${top.name ? ' after ' + top.name : ''} from line ${top.line} isn't closed yet: add ${close[top.c]} before it.` });
+          return problems;
+        }
+        // A } indented less than the line its { is on probably closes an outer block: remember
+        // that { as the likely unclosed one, in case a } turns out to be missing
+        if (c === '}' && !suspect && /^\s*\}/.test(lines[line - 1]) && indent(line) < indent(top.line)) suspect = top;
+        stack.pop();
+        continue;
+      }
+      if (c === ';') {
+        const top = stack[stack.length - 1];
+        if (top && top.c === '(' && top.name !== 'for') {
+          problems.push({ line, message: `Missing ")": the "(" after ${top.name || 'this'} on line ${top.line} isn't closed before the ";".` });
+          return problems;
+        }
+      }
+    }
+    if (stack.length) {
+      const top = stack[stack.length - 1].c === '{' && suspect ? suspect : stack[stack.length - 1];
+      problems.push({ line: top.line, message: `This ${names[top.c]}${top.name ? ' after ' + top.name : ''} is never closed: add ${close[top.c]}.` });
+    }
+    return problems;
+  }
+
   // Index of the bracket that closes the one at `open`
   function matchClose(code, open) {
     const pair = { '(': ')', '{': '}', '[': ']' }[code[open]];
@@ -180,6 +224,12 @@
 
   // Builds the runnable module: function name -> async function, run against the runtime object
   function compile(cpp, rt) {
+    const bracketProblems = checkBrackets(cpp);
+    if (bracketProblems.length) {
+      const err = new Error(bracketProblems.map(p => `Line ${p.line}: ${p.message}`).join('\n'));
+      err.problems = bracketProblems;
+      throw err;
+    }
     const { js, functions, problems } = translate(cpp);
     if (problems.length) {
       const err = new Error(problems.map(p => `Line ${p.line}: ${p.message}`).join('\n'));
@@ -195,6 +245,8 @@
     } catch (e) {
       const err = new Error('The route has a syntax problem: ' + e.message + '. Check brackets, semicolons and parentheses.');
       err.syntax = true;
+      err.js = js;  // Same line numbers as the C++, so a parser can point at the line
+      err.detail = e.message;
       throw err;
     }
     if (!rt.__ln) rt.__ln = () => {};
@@ -226,5 +278,5 @@
     return found;
   }
 
-  root.RWTranslate = { translate, compile, splitFunctions };
+  root.RWTranslate = { translate, compile, splitFunctions, checkBrackets };
 })(typeof window !== 'undefined' ? window : globalThis);

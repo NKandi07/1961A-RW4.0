@@ -57,6 +57,7 @@ void cascSet(int level, int Goaltype){
 
 */
 
+// ==== Route Lab: "Side for South" (synced from the web version; edit it there) ====
 void southSideAuto(){
   toggle.setVelocity(100, pct);
   toggle.spinFor(reverse, 2, rev);
@@ -94,267 +95,242 @@ void southSideAuto(){
   wait(1500, msec); // Wait for the claw to fully open
   cascade.spinToPosition(800, deg);*/
 }
+// ==== end of Route Lab: "Side for South" ====
+
+// ==== Route Lab: "Skills for South" (synced from the web version; edit it there) ====
+// ============================================================================
+// South Skills: helpers and shared values
+// ============================================================================
+
+// Cascade heights (motor degrees) that clear what the robot scores on
+const double LIFT_DOWN = 0;
+const double LIFT_CLEAR_LOADER = 400;      // Clears the Loader's 3.25" opening
+const double LIFT_PIN_ON_GOAL = 525;       // A Pin just over an empty 3.25" Alliance Goal
+const double LIFT_ONTO_1_PIN = 900;        // Clears a Goal holding one Pin
+const double LIFT_ONTO_PIN_CUP_PIN = 1700; // Clears a Goal holding Pin + Cup + Pin
+
+// Field points for Part 2, measured from where the robot stops against Goal 1 (anchorOnGoal1).
+// File-level so the runAsync lambdas can use them.
+static double goal1_x, goal1_y, loader_x, loader_grab_y, loader_clear_y;
+static double goal2_x, goal2_prep_y, goal2_score_y, toggle_x, toggle_y;
+static double lane_drive_ms;  // toLoaderLane's background drive timeout
+
+// Part 1 scoring: lift to the height, let it settle, then release
+void dropOnto(double lift_deg) {
+  cascade.spinToPosition(lift_deg, deg);
+  wait(150, msec);
+  claw_piston.set(true);
+  wait(100, msec);
+}
+
+// Part 2: remember where everything is, from the robot's stop against the right side of Goal 1
+void anchorOnGoal1() {
+  goal1_x = x_pos;
+  goal1_y = y_pos;
+  loader_x = goal1_x - 28.6;       // Forward (along 270 deg) from the Goal 1 aligner stop to the Matchloader
+  loader_grab_y = goal1_y + 13.0;  // Back (at 180 deg) onto the Matchloader (stops before riding up)
+  loader_clear_y = goal1_y + 2.6;  // Pull ~6.4" forward out of the Matchloader before the 45-deg diagonal
+  goal2_x = loader_x + 11.6;       // Inward (+X) from the Matchloader, centered on Goal 2
+  goal2_prep_y = goal1_y - 9.0;    // End of the 45-deg diagonal, 6" in front of Goal 2
+  goal2_score_y = goal1_y - 15.0;  // Backward (-Y) from Goal 1 (23.54" Goal spacing minus ~8.5" half-bot + aligner)
+  toggle_x = goal1_x - 31.8;       // South-wall Toggle X (front of the 12.625" bot against the South wall at 270 deg)
+  toggle_y = goal1_y - 46.7;       // South-wall Toggle Y (2 tiles = 46.7" from Goal 1 to the center of the South wall)
+}
+
+// Drive back along the Goal 1 row to the Loader lane, lowering the cascade once clear of the Goal
+void toLoaderLane(double drive_ms, double clear_ms) {
+  lane_drive_ms = drive_ms;
+  runAsync([]{ moveToPoint(loader_x, goal1_y, 1, lane_drive_ms, true, 10); });
+  wait(clear_ms, msec);            // Clear the Goal before dropping the cascade
+  cascade.setVelocity(100, pct);
+  cascade.spinToPosition(LIFT_DOWN, deg, false);
+  waitForMotion();
+}
+
+// Turn the claw toward the Matchloader, back on (5V, then creep at 2V), grab, and lift clear
+void grabFromLoader(double turn_ms, double approach_y, double grab_y) {
+  turnToAngle(180, turn_ms, true, 8);
+  moveToPoint(loader_x, approach_y, -1, 1400, false, 5);
+  moveToPoint(loader_x, grab_y, -1, 1300, true, 2);
+  stopChassis(hold);
+  wait(150, msec);
+  claw_piston.set(false);
+  wait(150, msec);
+  cascade.setVelocity(80, pct);
+  cascade.spinToPosition(LIFT_CLEAR_LOADER, deg, false);
+  wait(150, msec);
+}
+
+// Out of the Matchloader, raising to carry_lift, then the 45-deg diagonal to just in front of Goal 2
+void carryToGoal2(double clear_ms, double carry_lift, double turn_ms, double prep_x, double prep_ms) {
+  moveToPoint(loader_x, loader_clear_y, 1, clear_ms, true, 8);
+  cascade.setVelocity(100, pct);
+  cascade.spinToPosition(carry_lift, deg, false);
+  turnToAngle(135, turn_ms, true, 8);
+  moveToPoint(prep_x, goal2_prep_y, 1, prep_ms, true, 8);
+}
+
+// Turn the claw toward Goal 2, back past it to square up against it (1100 ms cap), then nudge forward
+void backIntoGoal2(double back_past, double nudge) {
+  turnToAngle(0, 1000, true, 7);
+  moveToPoint(goal2_x, goal2_score_y - back_past, -1, 1100, true, 5);
+  stopChassis(hold);
+  wait(150, msec);
+  moveToPoint(goal2_x, y_pos + nudge, 1, 700, true, 4);
+}
+
+// Part 2 scoring: start the cascade toward the height, then release
+void releaseOnGoal2(double lift_deg) {
+  cascade.spinToPosition(lift_deg, deg, false);
+  wait(150, msec);
+  claw_piston.set(true);
+  wait(150, msec);
+}
 
 /*
  * southSkills
- * Full south Skills run (one routine): scores the Preload and three field stacks, then anchors to
- * the 1st Alliance Goal and makes two Matchload trips to the 2nd Alliance Goal, spins the
- * South-wall Toggle to red and parks in Midfield.
+ * Full south Skills run (one routine): scores the Preload and three field stacks on Goal 1, then
+ * anchors to Goal 1 and makes three Matchload trips (two scored on Goal 2), spins the South-wall
+ * Toggle to red, and scores on the Tall Goal in Midfield.
  */
 void southSkills(){
+  // ---- Start: against the left wall at its Toggle ----
   setPose(0, 0, 0);
   matchLoad(LOAD_PIN_CUP, LOADER_RED_BOTTOM);
   toggle.setVelocity(100, pct);
-  toggle.spinFor(reverse, 2, rev);
-  cascade.setPosition(0, deg); // Call while physically down
-  wait(500, msec); //Brings piston down
+  toggle.spinFor(reverse, 2, rev);      // Left-wall Toggle
+  cascade.setPosition(0, deg);          // Call while physically down
+  wait(100, msec);                      // Brings piston down
+
+  // ---- 1. Preload onto Goal 1 ----
   driveTo(-19, 3000, true, 8);
   cascade.setVelocity(80, pct);
   cascade.spinToPosition(1000, deg);
   turnToAngle(90, 2000, true, 8);
   driveTo(-20.5, 2000, true, 8);
-  wait(250, msec);
-  cascade.spinToPosition(525, deg);
-  wait(250, msec);
-  claw_piston.set(true); // Wait for the claw to fully open, scoring 1st pin (preload)
-  wait(500, msec); 
-  // Start driving forward 5.75" in the background
+  wait(150, msec);
+  dropOnto(LIFT_PIN_ON_GOAL);
+
+  // Pull 6.75" off the Goal in the background; lower the cascade once 2" clear
   runAsync([]{ driveTo(6.75, 2000, true, 8); });
-
-  // Wait until the robot has moved forward 2 inches to safely clear the goal
   waitUntilTraveled(2);
-
-  // Lower cascade down to 0 deg non-blocking while the robot continues driving
-  cascade.spinToPosition(0, deg, false);
-
-  // Wait for the forward drive motion to finish before starting the turn
+  cascade.spinToPosition(LIFT_DOWN, deg, false);
   waitForMotion();
+
+  // ---- 2. Field stack #1 onto Goal 1 ----
   turnToAngle(32.5, 2000, true, 8);
   driveTo(-18, 2000, true, 8);
   driveTo(-7, 1500, true, 2);
   claw_piston.set(false);
-  wait(250, msec); // Wait for the claw to fully close
-  cascade.spinToPosition(350, deg);         // Lift slightly to clear the floor before turning
-  cascade.spinToPosition(1600, deg, false); // Finish lifting to 1600 deg async while turning & driving
-  turnToAngle(170.5, 2000, true, 4);
+  wait(150, msec);
+  cascade.spinToPosition(350, deg);     // Clear the floor before turning
+  cascade.spinToPosition(1600, deg, false);  // Finish lifting while turning and driving
+  turnToAngle(170.5, 2000, true, 8);
   driveTo(-12, 2000, true, 6);
   cascade.setVelocity(75, pct);
-  cascade.spinToPosition(900, deg);
+  cascade.spinToPosition(LIFT_ONTO_1_PIN, deg);
   cascade.setVelocity(100, pct);
   wait(200, msec);
-  claw_piston.set(true); // Wait for the claw to fully open, scoring 1st field pin-stack
-  wait(500, msec); 
-  turnToAngle(225, 2000, true, 5);
+  claw_piston.set(true);
+  wait(100, msec);
+
+  // ---- 3. Field stack #2 onto Goal 1 ----
+  turnToAngle(225, 2000, true, 8);
   driveTo(15, 3000, true, 8);
-  turnToAngle(145, 2000, true, 5);
-  cascade.spinToPosition(0, deg);
+  turnToAngle(145, 2000, true, 8);
+  cascade.spinToPosition(LIFT_DOWN, deg);
   driveTo(-17, 3000, true, 8);
   driveTo(-4, 2000, true, 2);
-  wait(250, msec);
-  claw_piston.set(false); //grabs pin
-  wait(250, msec);
+  claw_piston.set(false);
+  wait(150, msec);
   cascade.spinToPosition(2000, deg);
-  wait(250, msec); // Wait for the cascade to fully extend
-  driveTo(-10, 2000, true, 5);
-  wait(200, msec);
-  turnToAngle(270, 2000, true, 4);
-  driveTo(-24, 3000, true, 4);
-  cascade.spinToPosition(1700, deg);
-  wait(250, msec);
-  claw_piston.set(true); // Wait for the claw to fully open, scoring 2nd field pin-stack
-  wait(500, msec); 
+  wait(150, msec);                      // Let the cascade settle at the top
+  driveTo(-10, 2000, true, 8);
+  wait(100, msec);
+  turnToAngle(270, 2000, true, 8);
+  driveTo(-24, 3000, true, 8);
+  dropOnto(LIFT_ONTO_PIN_CUP_PIN);
+
+  // ---- 4. Matchloaded stack onto Goal 1 ----
   driveTo(34, 3000, true, 8);
-  cascade.spinToPosition(0, deg);
-  turnToAngle(180, 2000, true, 4);
-  driveTo(-14.5, 3000, true, 6);
-  stopChassis(hold);                // 1. Lock the chassis wheels firmly
-  wait(200, msec);                 // 2. Settle robot before grabbing
-  claw_piston.set(false);          // 3. Grab the pin
-  wait(400, msec);                 // 4. Give claw pneumatics time to close tight
+  cascade.spinToPosition(LIFT_DOWN, deg);
+  turnToAngle(180, 2000, true, 8);
+  driveTo(-14.5, 3000, true, 8);
+  stopChassis(hold);                    // Lock the wheels
+  wait(100, msec);                      // Settle before grabbing
+  claw_piston.set(false);
+  wait(100, msec);                      // Extra time to close tight
   cascade.setVelocity(50, pct);
-  cascade.spinToPosition(400, deg);// 5. Lift cascade up to clear the floor
-  cascade.setVelocity(50, pct);
-  wait(400, msec);                 // 6. Settle lift before driving away
-  driveTo(8, 3000, true, 4);
+  cascade.spinToPosition(400, deg);     // Clear the floor
+  wait(100, msec);                      // Settle before driving away
+  driveTo(8, 3000, true, 8);
   cascade.spinToPosition(800, deg);
-  driveTo(6, 3000, true, 6);
-  turnToAngle(270, 2000, true, 6);
+  driveTo(6, 3000, true, 8);
+  turnToAngle(270, 2000, true, 8);
   cascade.spinToPosition(2500, deg);
-  wait(250, msec); // Wait for the cascade to fully extend
-  driveTo(-33, 3000, true, 4);
-  stopChassis(hold); 
-  wait(250, msec);
-  cascade.spinToPosition(2100, deg);
-  wait(250, msec);
-  claw_piston.set(true); // Wait for the claw to fully open, scoring 3rd field pin-stack (matchloaded)
-  wait(500, msec);
-  driveTo(-3, 3000, true, 3);
+  wait(150, msec);                      // Let the cascade settle at the top
+  driveTo(-33, 3000, true, 8);
+  stopChassis(hold);
+  wait(150, msec);
+  dropOnto(2100);
+  driveTo(-3, 3000, true, 8);
   matchLoad(LOAD_PIN, LOADER_RED_BOTTOM);
 
   // ============================================================================
-  // Part 2: from the right side of the 1st Alliance Goal (facing 270 deg)
+  // Part 2: from the right side of Goal 1 (facing 270 deg)
   // ============================================================================
+  anchorOnGoal1();
 
-  // Anchor coordinates to where the robot is now, against the right side of the 1st Alliance Goal.
-  // static so the runAsync lambdas below can use them.
-  static double goal1_x, goal1_y, loader_x, loader_grab_y, loader_clear_y;
-  static double goal2_x, goal2_prep_y, goal2_score_y, toggle_x, toggle_y;
-  goal1_x = x_pos;
-  goal1_y = y_pos;
-  loader_x = goal1_x - 28.6;       // 26.6" forward (along 270 deg) from Goal 1 aligner stop to Matchloader (58.7" - 32.1")
-  loader_grab_y = goal1_y + 13.0;   // 9.0" back (at 180 deg) onto the Matchloader (stops before riding up)
-  loader_clear_y = goal1_y + 2.6;  // Pull ~6.4" forward out of Matchloader before 45-deg diagonal
-  goal2_x = loader_x + 11.6;       // 11.6" inward (+X) from Matchloader (= goal1_x - 15.0", centered on Goal 2)
-  goal2_prep_y = goal1_y - 9.0;    // End of 45-deg diagonal (+11.6" X, -11.6" Y from loader_clear_y), 6" in front of Goal 2
-  goal2_score_y = goal1_y - 15.0;  // 15.0" backward (-Y) from Goal 1 (23.54" goal spacing minus ~8.5" half-bot + aligner)
-  toggle_x = goal1_x - 31.8;       // South-wall Toggle X (front of 12.625" bot against South wall at 270 deg)
-  toggle_y = goal1_y - 46.7;       // South-wall Toggle Y (2 full tiles = 46.7" from Goal 1 to center of South wall)
-
-  // ============================================================================
-  // 1. First Matchload Trip: Grab 1 single pin & score on 2nd Alliance Goal
-  // ============================================================================
-
-  // Drive forward (along 270 deg / -X) to align with the Matchloader while dropping cascade
-  runAsync([]{ moveToPoint(loader_x, goal1_y, 1, 2500, true, 10); });
-  wait(100, msec); // Clear goal post before dropping cascade
-  cascade.setVelocity(100, pct);
-  cascade.spinToPosition(0, deg, false);
-  waitForMotion();
-
-  // Turn so back (claw) faces the Matchloader (+Y), approach at 5V, then creep very slowly at 2V
-  turnToAngle(180, 1200, true, 8);
-  moveToPoint(loader_x, loader_grab_y - 3.0, -1, 1400, false, 5);
-  moveToPoint(loader_x, loader_grab_y, -1, 1300, true, 2);
-  stopChassis(hold);
-  wait(150, msec);
-  claw_piston.set(false);             // Clamp onto 1 single pin
-  wait(250, msec);
-  cascade.setVelocity(80, pct);
-  cascade.spinToPosition(400, deg, false); // Lift cascade to clear the matchloader
-  wait(250, msec);
-
-  // Drive forward out of the matchloader (-Y), raising cascade for 1st pin score
-  moveToPoint(loader_x, loader_clear_y, 1, 1800, true, 8);
-  cascade.setVelocity(100, pct);
-  cascade.spinToPosition(900, deg, false);
-
-  // Turn and drive at a 45-degree angle (135 deg: +X inward, -Y toward 2nd Alliance Goal)
-  turnToAngle(135, 1000, true, 8);
-  moveToPoint(goal2_x, goal2_prep_y, 1, 1800, true, 8);
-
-  // Turn backward (0 deg so back/claw faces 180 deg toward 2nd Alliance Goal),
-  // drive 2.5" further back into Goal 2 to physically square up/reset against the goal (1100ms timeout cap),
-  // then nudge 0.4" (quarter-to-half inch) forward before dropping the single pin
-  turnToAngle(0, 1000, true, 7);
-  moveToPoint(goal2_x, goal2_score_y - 2.5, -1, 1100, true, 5);
-  stopChassis(hold);
-  wait(150, msec);
-  moveToPoint(goal2_x, y_pos + 0.4, 1, 700, true, 4); // 0.4" forward nudge off the goal
+  // ---- 5. Matchload trip 1: a single Pin onto Goal 2 ----
+  toLoaderLane(2500, 100);
+  grabFromLoader(1200, loader_grab_y - 3.0, loader_grab_y);
+  carryToGoal2(1800, LIFT_ONTO_1_PIN, 1000, goal2_x, 1800);
+  backIntoGoal2(2.5, 0.4);
   setPose(goal2_x, goal2_score_y + 1, getInertialHeading()); // Reset odom Y on Goal 2 contact
-  cascade.spinToPosition(525, deg, false);
-  wait(250, msec);
-  claw_piston.set(true);              // Release 1st pin onto 2nd Alliance Goal
-  wait(250, msec);
+  releaseOnGoal2(LIFT_PIN_ON_GOAL);
   matchLoad(LOAD_PIN_CUP, LOADER_RED_BOTTOM);
 
-  // ============================================================================
-  // 2. Second Matchload Trip: Grab another pin stack & stack on 2nd Alliance Goal
-  // ============================================================================
-
-  // Drive forward away from 2nd Alliance Goal, drop cascade, and return to Matchloader
-  runAsync([]{ moveToPoint(loader_x, goal1_y, 1, 2200, true, 10); });
-  wait(200, msec); // Clear 2nd goal before dropping cascade
-  cascade.setVelocity(100, pct);
-  cascade.spinToPosition(0, deg, false);
-  waitForMotion();
-
-  // Turn and back onto the Matchloader: approach at 5V, then creep very slowly at 2V
-  turnToAngle(180, 1000, true, 8);
-  moveToPoint(loader_x, loader_grab_y, -1, 1400, false, 5);
-  moveToPoint(loader_x, loader_grab_y, -1, 1300, true, 2);
-  stopChassis(hold);
-  wait(150, msec);
-  claw_piston.set(false);             // Grab 2nd matchload pin stack
-  wait(250, msec);
-  cascade.setVelocity(80, pct);
-  cascade.spinToPosition(400, deg, false); // Clear matchloader
-  wait(250, msec);
-
-  // Drive forward out of Matchloader and raise cascade to stack height
-  moveToPoint(loader_x, loader_clear_y, 1, 1500, true, 8);
-  cascade.setVelocity(100, pct);
-  cascade.spinToPosition(2000, deg, false);
-
-  // Drive at a 45-degree angle (135 deg) back to line up with 2nd Alliance Goal
-  turnToAngle(135, 900, true, 8);
-  moveToPoint(goal2_x-1, goal2_prep_y, 1, 1500, true, 8);
-
-  // Turn backward (0 deg), back into 2nd Alliance Goal (1100ms timeout cap), nudge 0.5" forward, and score stack
-  turnToAngle(0, 1000, true, 7);
-  moveToPoint(goal2_x, goal2_score_y - 1.5, -1, 1100, true, 5);
-  stopChassis(hold);
-  wait(150, msec);
-  moveToPoint(goal2_x, y_pos + 0.5, 1, 700, true, 4);
-  cascade.spinToPosition(1700, deg, false);
-  wait(250, msec);
-  claw_piston.set(true);              // Score 2nd pin stack onto 2nd Alliance Goal
-  wait(250, msec);
+  // ---- 6. Matchload trip 2: a Pin in a Cup onto Goal 2 ----
+  toLoaderLane(2200, 200);
+  grabFromLoader(1000, loader_grab_y, loader_grab_y);
+  carryToGoal2(1500, 2000, 900, goal2_x - 1, 1500);
+  backIntoGoal2(1.5, 0.5);
+  releaseOnGoal2(LIFT_ONTO_PIN_CUP_PIN);
   matchLoad(LOAD_PIN, LOADER_RED_BOTTOM);
-  
-// Drive forward away from 2nd Alliance Goal, drop cascade, and return to Matchloader
-  runAsync([]{ moveToPoint(loader_x, goal1_y, 1, 2200, true, 10); });
-  wait(200, msec); // Clear 2nd goal before dropping cascade
-  cascade.setVelocity(100, pct);
-  cascade.spinToPosition(0, deg, false);
-  waitForMotion();
 
-  // Turn and back onto the Matchloader: approach at 5V, then creep very slowly at 2V
-  turnToAngle(180, 1000, true, 8);
-  moveToPoint(loader_x, loader_grab_y+1, -1, 1400, false, 5);
-  moveToPoint(loader_x, loader_grab_y+1, -1, 1300, true, 2);
-  stopChassis(hold);
-  wait(150, msec);
-  claw_piston.set(false);             // Grab 2nd matchload pin stack
-  wait(250, msec);
-  cascade.setVelocity(80, pct);
-  cascade.spinToPosition(400, deg, false); // Clear matchloader
-  wait(250, msec);
+  // ---- 7. Matchload trip 3: a single Pin, carried to the Tall Goal ----
+  toLoaderLane(2200, 200);
+  grabFromLoader(1000, loader_grab_y + 1, loader_grab_y + 1);
 
-  // ============================================================================
-  // 3. Spin South-Wall Toggle Twice (to Red) & Park in Midfield
-  // ============================================================================
-
-  // Pull straight forward (0 deg) clear of Goal 2, then move out to the South-wall lane
-  // (loader_x - 4.0) before driving down to the Toggle so Goal 2 is never in the path
-  moveToPoint(loader_x - 4.0, toggle_y, 1, 2500, true, 10);    // Drive straight down South-wall lane to Toggle Y
-
-  // Face the South-Wall Toggle directly (270 deg: front facing Toggle, claw facing away toward Midfield),
-  // then drive forward into the wall so the front bumper physically squares up against the wall
-  turnToAngle(270, 900, true, 8);
-  driveTo(20, 800, false, 6);        // Ram forward until flush against the South wall (1100ms timeout cap)
-  driveChassis(2, 2);                 // Keep gentle forward pressure against the Toggle while spinning
+  // ---- 8. South-wall Toggle ----
+  moveToPoint(loader_x - 4.0, toggle_y, 1, 2500, true, 10);  // Straight down the South-wall lane
+  turnToAngle(270, 900, true, 8);       // Front faces the Toggle
+  driveTo(20, 800, false, 8);           // Ram until flush against the South wall
+  driveChassis(2, 2);                   // Gentle pressure on the Toggle while spinning
   toggle.setVelocity(100, pct);
-  toggle.spinFor(reverse, 2, rev);    // 1st spin
+  toggle.spinFor(reverse, 2, rev);
   stopChassis(hold);
+  setPose(x_pos, y_pos, 270);           // Square against the South wall: heading is exactly 270
   wait(100, msec);
   cascade.spinToPosition(1800, deg, false);
 
-  // Move far back into Midfield (+X in robot frame = toward field center (0, 0))
+  // ---- 9. Tall Goal (C) in Midfield: score the Pin, then a Cup + Pin from the floor on top ----
   moveToPoint(toggle_x + 68.5, toggle_y - 10, -1, 2750, true, 10);
   turnToAngle(135, 900, true, 8);
-  driveTo(-10, 1500, false, 7);
+  driveTo(-10, 1500, false, 8);
   cascade.spinToPosition(1000, deg, false);
-  claw_piston.set(true);
+  claw_piston.set(true);                // Release without waiting
   driveTo(5, 1500, true, 12);
   turnToAngle(320, 900, true, 12);
-  cascade.spinToPosition(0, deg, false);
+  cascade.spinToPosition(LIFT_DOWN, deg, false);
   driveTo(-11, 1500, true, 12);
-  claw_piston.set(false);
+  claw_piston.set(false);               // Grab without waiting
   turnToAngle(135, 900, true, 8);
   cascade.spinToPosition(1800, deg, false);
-  driveTo(-20, 1500, false, 7);
+  driveTo(-20, 1500, false, 8);
   claw_piston.set(true);
 }
+// ==== end of Route Lab: "Skills for South" ====
 
 void southAuton(){
   toggle.setVelocity(100, pct);

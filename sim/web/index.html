@@ -11,6 +11,7 @@
     --true: #2470c7; --belief: #c4570f; --ghost: #8a6fd1; --robot: rgba(36, 112, 199, 0.16);
     --cup-opaque: #5a616c; --cup-clear: #d7dce3; --good: #2a8441; --warn: #b8322a; --focus: #2470c7;
     --code-bg: #f8f9fb; --err-bg: #fde7e5;
+    --hl-comment: #008000; --hl-string: #a31515; --hl-number: #098658; --hl-type: #0000ff; --hl-control: #af00db; --hl-command: #795e26; --hl-async: #267f99; --hl-wait: #cd3131; --hl-custom: #b35900; --hl-device: #001080; --hl-value: #0070c1; --hl-pre: #af00db;
     --display: "Barlow Semi Condensed", "Arial Narrow", system-ui, sans-serif;
     --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
     --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
@@ -23,6 +24,7 @@
       --true: #5aa2f0; --belief: #f08a48; --ghost: #a892ea; --robot: rgba(90, 162, 240, 0.18);
       --cup-opaque: #6c7480; --cup-clear: #3a424e; --good: #5fcf7a; --warn: #f07a70; --focus: #5aa2f0;
       --code-bg: #14181e; --err-bg: #3a1f1f; color-scheme: dark;
+      --hl-comment: #6a9955; --hl-string: #ce9178; --hl-number: #b5cea8; --hl-type: #569cd6; --hl-control: #c586c0; --hl-command: #dcdcaa; --hl-async: #4ec9b0; --hl-wait: #f47067; --hl-custom: #e2a85a; --hl-device: #9cdcfe; --hl-value: #4fc1ff; --hl-pre: #c586c0;
     }
   }
   :root[data-theme="dark"] {
@@ -32,6 +34,7 @@
     --true: #5aa2f0; --belief: #f08a48; --ghost: #a892ea; --robot: rgba(90, 162, 240, 0.18);
     --cup-opaque: #6c7480; --cup-clear: #3a424e; --good: #5fcf7a; --warn: #f07a70; --focus: #5aa2f0;
     --code-bg: #14181e; --err-bg: #3a1f1f; color-scheme: dark;
+      --hl-comment: #6a9955; --hl-string: #ce9178; --hl-number: #b5cea8; --hl-type: #569cd6; --hl-control: #c586c0; --hl-command: #dcdcaa; --hl-async: #4ec9b0; --hl-wait: #f47067; --hl-custom: #e2a85a; --hl-device: #9cdcfe; --hl-value: #4fc1ff; --hl-pre: #c586c0;
   }
   * { box-sizing: border-box; }
   body { background: var(--bg); color: var(--text); font: 14px/1.45 var(--body); margin: 0; }
@@ -107,6 +110,17 @@
   .editor { position: relative; }
   #lineMark { position: absolute; left: 0; right: 0; background: color-mix(in srgb, var(--accent) 24%, transparent); border-left: 3px solid var(--accent); pointer-events: none; }
   #code { position: relative; }
+  /* Syntax colors: the textarea's text is invisible and a colored copy sits right under it */
+  .hl-pre { position: absolute; margin: 0; padding: 8px 10px; font: 12.5px/1.55 var(--mono); white-space: pre; tab-size: 2; overflow: hidden; pointer-events: none; color: var(--text); background: transparent; box-sizing: border-box; }
+  #code.hl-on { color: transparent; caret-color: var(--text); -webkit-text-fill-color: transparent; }
+  #code.hl-on::selection { background: color-mix(in srgb, var(--focus) 30%, transparent); -webkit-text-fill-color: transparent; }
+  .hl-comment { color: var(--hl-comment); font-style: italic; }
+  .hl-string { color: var(--hl-string); } .hl-number { color: var(--hl-number); } .hl-directive { color: var(--hl-pre); }
+  .hl-type { color: var(--hl-type); } .hl-control { color: var(--hl-control); }
+  .hl-command { color: var(--hl-command); } .hl-async { color: var(--hl-async); } .hl-wait { color: var(--hl-wait); }
+  .hl-custom { color: var(--hl-custom); } .hl-device { color: var(--hl-device); } .hl-value { color: var(--hl-value); }
+  .hl-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font: 11.5px var(--mono); }
+  .hl-legend span::before { content: "■ "; }
   #gutter div.cur { color: var(--text); font-weight: 700; }
   #gutter div.err { background: var(--err-bg); color: var(--warn); font-weight: 600; border-radius: 3px; }
   #code { resize: none; border: 0; outline: none; padding: 8px 10px; font: 12.5px/1.55 var(--mono); background: transparent; white-space: pre; overflow: auto; tab-size: 2; min-width: 0; }
@@ -221,6 +235,7 @@
           <button id="view3d" type="button" aria-pressed="false">3D</button>
         </div>
         <label class="check"><input type="checkbox" id="ghostToggle" checked> Show last run</label>
+        <label class="check" title="Your code's x/y grid: (0, 0) at the start, turned with the start heading. Lines every 6 in, labels every 24 in."><input type="checkbox" id="gridToggle" checked> Code grid</label>
         <span id="viewHint"></span>
       </div>
       <canvas id="field" aria-label="Field, robot and Scoring Objects"></canvas>
@@ -269,6 +284,11 @@
           <div id="gutter" aria-hidden="true"></div>
           <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Route code (C++)"></textarea>
         </div>
+        <div class="hl-legend" aria-label="Code colors">
+          <span class="hl-command">commands</span><span class="hl-async">async</span><span class="hl-wait">waits</span>
+          <span class="hl-custom">your functions</span><span class="hl-device">devices</span><span class="hl-value">units &amp; constants</span>
+          <span class="hl-control">control</span><span class="hl-type">types</span><span class="hl-number">numbers</span><span class="hl-comment">comments</span>
+        </div>
         <div class="runbar">
           <button id="runBtn" type="button">Run</button>
           <button id="stopBtn" type="button">Stop</button>
@@ -298,6 +318,12 @@
       <div class="tabpanel" id="panelRobot" role="tabpanel" aria-labelledby="tabRobot" hidden>
         <div class="card"><div class="label">From the robot's code</div><div class="grid" id="robotGrid"></div>
           <p class="note">Made from <code>custom/src/robot-config.cpp</code> and <code>sim/robot-mechanisms.json</code>.</p></div>
+        <div class="card">
+          <div class="label">Claw</div>
+          <label class="field-in"><span>Type</span>
+            <select id="clawType"><option value="piston">Piston claw</option><option value="ratchet">Ratchet claw</option></select></label>
+          <p class="note"><b>Piston:</b> <code>claw_piston.set(false)</code> grabs once, at the moment it closes, whatever is in reach then. <b>Ratchet:</b> rollers. While it's set to false and empty, it grabs any Pin or stack it reaches, even while driving, and centers it. <code>set(true)</code> opens it to release.</p>
+        </div>
         <div class="card">
           <div class="label">Drive distance calibration</div>
           <p class="note">If routes drive farther or shorter on the real robot than here, run <code>driveTo(48)</code> on the real robot, measure how far it went, and enter both.</p>
@@ -355,6 +381,7 @@
 <script src="translate.js"></script>
 <script src="runner.js"></script>
 <script src="viewer.js"></script>
+<script src="highlight.js"></script>
 <script src="complete.js"></script>
 <script src="app.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>

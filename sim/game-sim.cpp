@@ -98,6 +98,7 @@ MechPorts ports;
 double lift_in_per_deg = 0.0082, lift_max = 22;
 double claw_x = 0, claw_y = -6.9, claw_reach = 1.8, claw_grip = 2.0, place_tol = 1.0;
 bool claw_starts_holding = true;
+bool claw_ratchet = false;  // Ratchet claw: grabs whatever comes into reach while closed (see robot-mechanisms.json)
 double roller_reach = 3.0, roller_max_off = 35 * PI / 180, roller_ratio = -0.1667;
 bool has_lift = false, has_claw = false, has_roller = false;
 
@@ -951,6 +952,7 @@ bool load(const Config& cfg, std::string& error) {
     claw_grip = c["grip_height"].num(2.0);
     place_tol = c["place_tolerance"].num(1.0);
     claw_starts_holding = c["starts_holding_preload"].boolean(true);
+    claw_ratchet = c["type"].str("piston") == "ratchet";
   }
   has_roller = mech.has("toggle_roller");
   if (has_roller) {
@@ -1064,7 +1066,9 @@ void step(double now_ms, double x, double y, double heading_rad, const MechInput
   lift_h = has_lift ? std::max(0.0, std::min(lift_max, in.lift_motor_deg * lift_in_per_deg)) : 0;
   if (has_claw) {
     if (in.claw_open && !claw_was_open && held >= 0) release();
-    if (!in.claw_open && claw_was_open && held < 0) grab();
+    // Piston claw: grabs only at the moment it closes. Ratchet claw: while closed and empty, its
+    // rollers take whatever comes into reach, even while driving, and center it like a grab
+    if (!in.claw_open && held < 0 && (claw_was_open || claw_ratchet)) grab();
     claw_was_open = in.claw_open;
   }
   if (held >= 0) {

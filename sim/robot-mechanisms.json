@@ -40,6 +40,8 @@
     "estimate_note": "Fitted so the routes' release heights clear what they score on: 525 deg puts a Pin just over a 3.25 in Alliance Goal, 900 clears a Goal holding one Pin, and 1700 clears a Goal with a Pin + Cup + Pin. 400 deg clears the 3.25 in Loader opening."
   },
   "claw": {
+    "type": "piston",
+    "type_note": "piston: claw_piston.set(false) grabs once, at the moment it closes, whatever is in reach then. ratchet: rollers; while set(false) and empty it grabs any Pin or stack that comes into reach, even while driving, and centers it; set(true) opens it to release.",
     "name": "claw_piston",
     "port": "B",
     "open_when": true,

@@ -204,6 +204,11 @@
       d.history.push({ at: before.updatedAt || d.updatedAt, code: before.code });
       while (d.history.length > 20) d.history.shift();
     }
+    // A route is saved as one database document, limited to 256 KB: make room by dropping the oldest
+    // autosaved versions first, and only then the oldest of your save points
+    const bytes = () => new Blob([JSON.stringify(d)]).size;
+    while (bytes() > 200000 && d.history && d.history.length) d.history.shift();
+    while (bytes() > 240000 && d.saves && d.saves.length > 1) d.saves.shift();
     state.saving = true; state.dirty = false;
     setStatus('Saving…', '');
     try {
@@ -426,6 +431,27 @@
   }
   function clearErrors() { for (const d of $('gutter').children) d.classList.remove('err'); $('console').replaceChildren(); }
   function markError(line) { const d = $('gutter').children[line - 1]; if (d) d.classList.add('err'); }
+  // The browser's own syntax error doesn't say where. acorn (a small JavaScript parser) does: the
+  // translated code keeps the C++ line numbers, so its line is the route's line. Loaded only when needed.
+  let acornLoad = null;
+  async function locateSyntaxError(js) {
+    if (!js) return null;
+    if (!window.acorn) {
+      acornLoad = acornLoad || new Promise(resolve => {
+        const s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/npm/acorn@8.11.3/dist/acorn.js';
+        s.onload = () => resolve(true); s.onerror = () => resolve(false);
+        document.head.append(s);
+      });
+      if (!(await acornLoad) || !window.acorn) return null;
+    }
+    try {
+      window.acorn.parse(js, { ecmaVersion: 'latest', sourceType: 'script', allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true });
+      return null;
+    } catch (err) {
+      return err.loc ? { line: err.loc.line, message: String(err.message).replace(/\s*\(\d+:\d+\)$/, '') } : null;
+    }
+  }
   function consoleLine(text, kind) { const c = $('console'); const d = el('div', 'line ' + (kind || ''), text); c.append(d); c.scrollTop = c.scrollHeight; }
 
   // ---------------------------------------------------------------------------
@@ -485,6 +511,10 @@
     } catch (e) {
       if (token.dropped) return;
       const off = e.lineOffset || 0;
+      if (e.syntax && !e.problems) {
+        const where = await locateSyntaxError(e.js);
+        if (where) e.problems = [{ line: where.line, message: 'Syntax problem here (' + where.message + '). Check brackets, commas, semicolons and quotes on this line or the one before it.' }];
+      }
       if (e.problems) for (const p of e.problems) { if (p.line > off) { markError(p.line - off); consoleLine('Line ' + (p.line - off) + ': ' + p.message, 'err'); } else consoleLine('Shared code line ' + p.line + ': ' + p.message, 'err'); }
       else {
         const m = /<anonymous>:(\d+):\d+/.exec(e.stack || '');
@@ -634,6 +664,23 @@
     const k = +d.travel_scale > 0 ? +d.travel_scale : 1;
     return k === 1 ? 'same as the code (1.000×)' : `${fmt(k, 3)}× what the code commands (${fmt(s.wheel_distance_in * k, 3)} in per motor turn)`;
   }
+  // Sets one mechanism setting in the override JSON (removing it when it's back to the robot's own
+  // value) and saves it for every run
+  async function setMechanismOverride(group, key, value, robotValue, doneText) {
+    const cur = $('overrides').value;
+    let o = {};
+    try { o = cur.trim() ? JSON.parse(cur) : {}; } catch (e) { toast('Fix the JSON under "Try other values" first'); return; }
+    o.mechanisms = o.mechanisms || {};
+    o.mechanisms[group] = Object.assign({}, o.mechanisms[group] || {});
+    if (value === robotValue) delete o.mechanisms[group][key]; else o.mechanisms[group][key] = value;
+    if (!Object.keys(o.mechanisms[group]).length) delete o.mechanisms[group];
+    if (!Object.keys(o.mechanisms).length) delete o.mechanisms;
+    const text = Object.keys(o).length ? JSON.stringify(o, null, 2) : '';
+    $('overrides').value = text; state.overridesText = text;
+    applyOverridesText(text, true);
+    try { await store.saveConfig('robot', { overrides: text }); state.overridesDirty = false; toast(doneText); }
+    catch (e) { toast('Not saved: ' + (e.message || e.code)); }
+  }
   // Puts drive.travel_scale into the override JSON (dropping any inches_per_motor_rev, which would win) and saves it
   async function setTravelScale(k) {
     let o = {};
@@ -654,6 +701,7 @@
   function renderRobotSummary() {
     if (!state.robot) return;
     const r = robotForRuns(), s = r.settings, m = r.mechanisms || {};
+    if ($('clawType')) $('clawType').value = (m.claw && m.claw.type) === 'ratchet' ? 'ratchet' : 'piston';
     const grid = $('robotGrid');
     grid.replaceChildren();
     const add = (k, v) => grid.append(el('span', 'k', k), el('span', null, v));
@@ -666,6 +714,7 @@
     add('Heading PID', `${s.heading_correction_kp} / ${s.heading_correction_ki} / ${s.heading_correction_kd}`);
     add('Slew, min output', `${s.max_slew_accel_fwd} V/10 ms, ${s.min_output} V`);
     if (m.lift) add('Lift', `port ${m.lift.port}, ${m.lift.inches_per_deg} in per motor degree`);
+    if (m.claw) add('Claw type', m.claw.type === 'ratchet' ? 'ratchet (grabs whatever it reaches while closed)' : 'piston (grabs when it closes)');
     if (m.claw) add('Claw', `3-wire ${m.claw.port}, ${m.claw.open_when ? 'set(true)' : 'set(false)'} opens, ${Math.abs(m.claw.y)} in behind center`);
     if (m.robot) add('Size', `${m.robot.length} × ${m.robot.width} in`);
   }
@@ -680,6 +729,12 @@
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && (state.running || state.playing)) { e.preventDefault(); stop(); } });
     $('playBtn').addEventListener('click', () => (state.playing ? pause() : play(false)));
     $('time').addEventListener('input', () => { pause(); const i = +$('time').value; state.simTime = state.lastRun ? state.lastRun.samples[i][0] : 0; showIndex(i); });
+    $('gridToggle').addEventListener('change', () => viewer.setGrid($('gridToggle').checked));
+    $('field').addEventListener('mousemove', e => {
+      const c = viewer.coordsAt(e.clientX, e.clientY);
+      $('viewHint').textContent = !c ? '' : c.code ? `code x ${fmt(c.code[0], 1)}, y ${fmt(c.code[1], 1)}  ·  field ${fmt(c.field[0], 1)}, ${fmt(c.field[1], 1)}` : `field ${fmt(c.field[0], 1)}, ${fmt(c.field[1], 1)}`;
+    });
+    $('field').addEventListener('mouseleave', () => { $('viewHint').textContent = ''; });
     $('ghostToggle').addEventListener('change', () => viewer.setGhost($('ghostToggle').checked ? state.prevRun : null));
     for (const id of ['routeName', 'routeMode', 'routeAlliance', 'startX', 'startY', 'startH', 'routeEntry']) {
       $(id).addEventListener('input', () => { changed(); previewStart(); });
@@ -779,6 +834,10 @@
       setTravelScale(r / c);
     });
     $('calReset').addEventListener('click', () => setTravelScale(1));
+    $('clawType').addEventListener('change', () => {
+      const v = $('clawType').value, own = (state.robot.mechanisms.claw && state.robot.mechanisms.claw.type) || 'piston';
+      setMechanismOverride('claw', 'type', v, own, v === 'ratchet' ? 'Ratchet claw: it grabs whatever it reaches while closed' : 'Piston claw: it grabs when it closes');
+    });
     $('resetOverrides').addEventListener('click', () => { $('overrides').value = ''; state.overridesDirty = true; applyOverridesText('', true); });
     $('sharedCode').addEventListener('input', () => { state.sharedDirty = true; });
     $('saveShared').addEventListener('click', async () => {
@@ -826,6 +885,7 @@
     viewer = window.RWViewer.create({ canvas: $('field'), host3d: $('view3dHost'), field: state.field, mechanisms: state.robot.mechanisms });
     viewer.resize();
     // Autocomplete and parameter hints in the code editor (registered before bind() so it sees keys first)
+    window.RWHighlight.create({ textarea: $('code'), host: document.querySelector('.editor'), robot: () => state.robot, shared: () => state.shared });
     window.RWComplete.create({ textarea: $('code'), host: document.querySelector('.editor'), robot: () => state.robot, shared: () => state.shared });
     bind();
     renderRobotSummary();
