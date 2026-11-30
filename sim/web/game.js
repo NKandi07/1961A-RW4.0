@@ -51,7 +51,7 @@
     if (hasRoller) {
       const t = mech.toggle_roller;
       ports.roller = (t.port ?? 0) - 1;
-      rollerReach = t.reach ?? 3; rollerMaxOff = (t.max_angle_off_deg ?? 35) * PI / 180; rollerRatio = t.toggle_deg_per_motor_deg ?? -0.1667;
+      rollerReach = t.reach ?? 3; rollerMaxOff = (t.max_angle_off_deg ?? 35) * PI / 180; rollerRatio = t.motor_revs_per_flip > 0 ? -120 / (360 * t.motor_revs_per_flip) : (t.toggle_deg_per_motor_deg ?? -1 / 3);
     }
 
     // World
@@ -545,6 +545,7 @@
     return {
       ports, shape, robotLength, robotWidth, robotHeight, half, wallHeight,
       driveInchesPerRev: (mech.drive && mech.drive.inches_per_motor_rev) || 0,
+      driveTravelScale: (mech.drive && +mech.drive.travel_scale > 0) ? +mech.drive.travel_scale : 1,
       liftHeight: () => liftH,
       clawClosed: () => !clawWasOpen,
       matchLoadsLeft: kind => (kind === 0 ? loadsRed : kind === 1 ? loadsBlue : loadsCups),
@@ -652,6 +653,7 @@
           const facing = fx * nx + fy * ny >= Math.cos(rollerMaxOff);
           t.touched = hasRoller && gap <= rollerReach && Math.abs(along) <= toggleLen / 2 + 1 && facing;
           if (t.touched) t.angle += rollerRatio * dRoller;
+          else t.angle = Math.sign(t.angle) * Math.round(Math.abs(t.angle) / 120) * 120; // Let go: settles onto its nearest face (rounds like C++ std::round)
           const color = toggleColor(t.quadrant);
           if (!t.touched && color !== t.lastColor) { event('Toggle ' + t.id + ' is set to ' + color); t.lastColor = color; }
         }

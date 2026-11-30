@@ -40,6 +40,32 @@
   // Comments become blank (keeping newlines) so they can't hide anything from the checks
   const blankComments = src => segments(src).map(s => (s.kind === 'comment' ? s.text.replace(/[^\n]/g, ' ') : s.text)).join('');
 
+  // Comments and string contents blank (same length and lines), for reading the code's structure
+  const blankAll = src => segments(src).map(s => (s.kind === 'code' ? s.text : s.text.replace(/[^\n]/g, ' '))).join('');
+
+  // Puts __ln(N); at the start of each statement line inside a function, so a run can record
+  // which line ran last. Only where a statement can start (after ; { or } and directly inside a
+  // block), so it never splits an if without braces, an else, or a multi-line expression.
+  function addLineMarks(code) {
+    const lines = code.split('\n'), plain = blankAll(code).split('\n');
+    const stack = [];
+    let prevEnd = '';
+    for (let i = 0; i < lines.length; i++) {
+      const p = plain[i], t = p.trim();
+      if (t && stack.length && stack[stack.length - 1] === '{' && (prevEnd === ';' || prevEnd === '{' || prevEnd === '}') &&
+          !/^(?:\}|else\b|case\b|default\b|\)|\.|&&|\|\||\?|:|,)/.test(t) && !(prevEnd === '}' && /^while\b/.test(t))) {
+        const ind = lines[i].match(/^[ \t]*/)[0];
+        lines[i] = ind + `__ln(${i + 1}); ` + lines[i].slice(ind.length);
+      }
+      for (const c of p) {
+        if (c === '{' || c === '(' || c === '[') stack.push(c);
+        else if (c === '}' || c === ')' || c === ']') stack.pop();
+      }
+      if (t) prevEnd = t[t.length - 1];
+    }
+    return lines.join('\n');
+  }
+
   // Index of the bracket that closes the one at `open`
   function matchClose(code, open) {
     const pair = { '(': ')', '{': '}', '[': ']' }[code[open]];
@@ -147,6 +173,7 @@
       }
     }
     code = out + code.slice(last);
+    code = addLineMarks(code);
 
     return { js: code, functions: userFuncs.filter(f => !/^[A-Z]/.test(f)), problems };
   }
@@ -170,6 +197,7 @@
       err.syntax = true;
       throw err;
     }
+    if (!rt.__ln) rt.__ln = () => {};
     rt.__waitUntil = async cond => { while (!cond()) await rt.wait(5, rt.msec); };
     return { functions: factory(rt), names, js };
   }

@@ -106,7 +106,8 @@
     }
 
     // ---- Recording ----
-    const samples = [];
+    const samples = [], lines = [];
+    let lineSource = null;  // Which route line ran last (for highlighting it during playback)
     let recording = false, recordStart = 0, nextRecord = 0, finished = null;
     let frameTurn = world.start_heading_deg, frameX = world.start_x, frameY = world.start_y, framePending = false;
     const belief = { x: () => 0, y: () => 0, heading: () => 0, moving: () => false };
@@ -136,6 +137,7 @@
       samples.push([r2((now - recordStart) / 1000), r2(trueX), r2(trueY), r2(trueH * 180 / PI), r2(bx), r2(by), r2(rh + frameTurn),
         belief.moving() ? 1 : 0, 0, 0, 0, r2(sideVolts(robot.left_ports)), r2(sideVolts(robot.right_ports)),
         game ? r2(game.liftHeight()) : 0, game && game.clawClosed() ? 1 : 0, r2(rx), r2(ry), r2(rh)]);
+      lines.push(lineSource ? lineSource() : 0);
       if (game) game.recordSample(samples.length - 1, (now - recordStart) / 1000);
     }
 
@@ -344,6 +346,7 @@
           game.start(trueX, trueY, trueH);
         }
       },
+      setLineSource(fn) { lineSource = fn; },
       startRecording() { recordStart = now; nextRecord = now; recording = true; recordSample(); nextRecord += 10; },
       stop(reason) { throw new StopRun(reason); },
       result(name) {
@@ -354,7 +357,7 @@
           name, reason: finished, limit: world.time_limit_s, half: world.field_half, size: robot.size, override: true, realistic: world.realistic,
           start: [world.start_x, world.start_y, world.start_heading_deg],
           maxError: r2(maxError), maxErrorT, endError: r2(Math.hypot(last[4] - last[1], last[5] - last[2])),
-          endHeadingError: r2(remainder(last[6] - last[3], 360)), samples, game: game ? game.replay() : null,
+          endHeadingError: r2(remainder(last[6] - last[3], 360)), samples, lines, game: game ? game.replay() : null,
         };
       },
     };

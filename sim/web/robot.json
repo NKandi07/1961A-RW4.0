@@ -215,7 +215,7 @@
       "length": 12.625,
       "width": 12.625,
       "height": 14,
-      "size_note": "12.625 in comes from the comment in southSkillsPart2(). Width assumed square. Height estimated.",
+      "size_note": "12.625 in comes from the comment in southSkills(). Width assumed square. Height estimated.",
       "shape_note": "Rectangles in the robot's frame (x = right, y = forward, inches). The back has a notch so a Goal can slide under the claw, like the aligner the routes back into.",
       "shape": [
         {
@@ -239,8 +239,8 @@
       ]
     },
     "drive": {
-      "inches_per_motor_rev": 5.08,
-      "note": "How far the real robot moves per drive motor turn. The code says wheel_distance_in = 7.47, but the comment in southSkillsPart2() measures about 0.68 real inches per driveTo inch, so 7.47 x 0.68 = 5.08. The simulated robot moves this far; the code still uses its own number, like on the field. Remove this once wheel_distance_in is fixed."
+      "travel_scale": 0.84,
+      "note": "Real inches the robot drives per inch the code commands (1.0 = exactly what wheel_distance_in says). 0.84 is a guess between 0.68 (too short) and 1.0 (too far), from how the routes looked; replace it with a measurement. To calibrate: driveTo(48) on the real robot, measure how far it went, and set travel_scale = measured / 48. inches_per_motor_rev (real inches per drive motor turn) can be set instead and wins if both are given. The code keeps using its own wheel_distance_in, like on the field."
     },
     "lift": {
       "name": "cascade",
@@ -267,12 +267,719 @@
       "side": "front",
       "reach": 5,
       "max_angle_off_deg": 35,
-      "toggle_deg_per_motor_deg": -0.1667,
-      "note": "Estimated: 2 motor revolutions in reverse turn the field Toggle one face (120 deg), so two toggle.spinFor(reverse, 2, rev) calls turn a red-side Toggle from yellow to red, as the comment in southSkillsPart2() says."
+      "motor_revs_per_flip": 1,
+      "note": "Each motor revolution in reverse (toggle.spinFor(reverse, 1, rev)) flips the field Toggle to its next face (120 deg); forward flips it back. When the roller lets go, a Toggle left partway between faces settles onto the nearest one. motor_revs_per_flip replaces toggle_deg_per_motor_deg (which still works if motor_revs_per_flip is removed)."
     }
   },
   "pre_auton_digital_off": [
     "claw_piston",
     "toggle_piston"
-  ]
+  ],
+  "api": {
+    "functions": [
+      {
+        "name": "driveChassis",
+        "ret": "void",
+        "params": [
+          {
+            "type": "double",
+            "name": "left_power"
+          },
+          {
+            "type": "double",
+            "name": "right_power"
+          }
+        ],
+        "doc": "--- Function Declarations (lowerCamelCase) ---"
+      },
+      {
+        "name": "getInertialHeading",
+        "ret": "double",
+        "params": []
+      },
+      {
+        "name": "normalizeTarget",
+        "ret": "double",
+        "params": [
+          {
+            "type": "double",
+            "name": "angle"
+          }
+        ]
+      },
+      {
+        "name": "turnToAngle",
+        "ret": "void",
+        "params": [
+          {
+            "type": "double",
+            "name": "turn_angle"
+          },
+          {
+            "type": "double",
+            "name": "time_limit_msec"
+          },
+          {
+            "type": "bool",
+            "name": "exit",
+            "def": "true"
+          },
+          {
+            "type": "double",
+            "name": "max_output",
+            "def": "12"
+          }
+        ]
+      },
+      {
+        "name": "turnToAngle",
+        "ret": "void",
+        "params": [
+          {
+            "type": "double",
+            "name": "turn_angle"
+          },
+          {
+            "type": "TurnDirection",
+            "name": "direction"
+          },
+          {
+            "type": "double",
+            "name": "time_limit_msec"
+          },
+          {
+            "type": "bool",
+            "name": "exit",
+            "def": "true"
+          },
+          {
+            "type": "double",
+            "name": "max_output",
+            "def": "12"
+          }
+        ]
+      },
+      {
+        "name": "driveTo",
+        "ret": "void",
+        "params": [
+          {
+            "type": "double",
+            "name": "distance_in"
+          },
+          {
+            "type": "double",
+            "name": "time_limit_msec"
+          },
+          {
+            "type": "bool",
+            "name": "exit",
+            "def": "true"
+          },
+          {
+            "type": "double",
+            "name": "max_output",
+            "def": "12"
+          }
+        ]
+      },
+      {
+        "name": "curveCircle",
+        "ret": "void",
+        "params": [
+          {
+            "type": "double",
+            "name": "result_angle_deg"
+          },
+          {
+            "type": "double",
+            "name": "center_radius"
+          },
+          {
+            "type": "double",
+            "name": "time_limit_msec"
+          },
+          {
+            "type": "bool",
+            "name": "exit",
+            "def": "true"
+          },
+          {
+            "type": "double",
+            "name": "max_output",
+            "def": "12"
+          }
+        ]
+      },
+      {
+        "name": "swing",
+        "ret": "void",
+        "params": [
+          {
+            "type": "double",
+            "name": "swing_angle"
+          },
+          {
+            "type": "double",
+            "name": "drive_direction"
+          },
+          {
+            "type": "double",
+            "name": "time_limit_msec"
+          },
+          {
+            "type": "bool",
+            "name": "exit",
+            "def": "true"
+          },
+          {
+            "type": "double",
+            "name": "max_output",
+            "def": "12"
+          }
+        ]
+      },
+      {
+        "name": "resetChassis",
+        "ret": "void",
+        "params": [],
+        "doc": "stopChassis() takes a VEXcode or PROS brake type, so it's declared in include/vex.h (pros/rw/api.h on PROS)"
+      },
+      {
+        "name": "getLeftRotationDegree",
+        "ret": "double",
+        "params": []
+      },
+      {
+        "name": "getRightRotationDegree",
+        "ret": "double",
+        "params": []
+      },
+      {
+        "name": "correctHeading",
+        "ret": "void",
+        "params": []
+      },
+      {
+        "name": "startOdometry",
+        "ret": "void",
+        "params": []
+      },
+      {
+        "name": "turnToPoint",
+        "ret": "void",
+        "params": [
+          {
+            "type": "double",
+            "name": "x"
+          },
+          {
+            "type": "double",
+            "name": "y"
+          },
+          {
+            "type": "int",
+            "name": "dir"
+          },
+          {
+            "type": "double",
+            "name": "time_limit_msec"
+          }
+        ]
+      },
+      {
+        "name": "moveToPoint",
+        "ret": "void",
+        "params": [
+          {
+            "type": "double",
+            "name": "x"
+          },
+          {
+            "type": "double",
+            "name": "y"
+          },
+          {
+            "type": "int",
+            "name": "dir"
+          },
+          {
+            "type": "double",
+            "name": "time_limit_msec"
+          },
+          {
+            "type": "bool",
+            "name": "exit",
+            "def": "true"
+          },
+          {
+            "type": "double",
+            "name": "max_output",
+            "def": "12"
+          },
+          {
+            "type": "bool",
+            "name": "overturn",
+            "def": "false"
+          }
+        ]
+      },
+      {
+        "name": "boomerang",
+        "ret": "void",
+        "params": [
+          {
+            "type": "double",
+            "name": "x"
+          },
+          {
+            "type": "double",
+            "name": "y"
+          },
+          {
+            "type": "int",
+            "name": "dir"
+          },
+          {
+            "type": "double",
+            "name": "a"
+          },
+          {
+            "type": "double",
+            "name": "dlead"
+          },
+          {
+            "type": "double",
+            "name": "time_limit_msec"
+          },
+          {
+            "type": "bool",
+            "name": "exit",
+            "def": "true"
+          },
+          {
+            "type": "double",
+            "name": "max_output",
+            "def": "12"
+          },
+          {
+            "type": "bool",
+            "name": "overturn",
+            "def": "false"
+          }
+        ]
+      },
+      {
+        "name": "strafeToPose",
+        "ret": "void",
+        "params": [
+          {
+            "type": "double",
+            "name": "x"
+          },
+          {
+            "type": "double",
+            "name": "y"
+          },
+          {
+            "type": "double",
+            "name": "heading_deg"
+          },
+          {
+            "type": "double",
+            "name": "time_limit_msec"
+          },
+          {
+            "type": "bool",
+            "name": "exit",
+            "def": "true"
+          },
+          {
+            "type": "double",
+            "name": "max_output",
+            "def": "12"
+          }
+        ],
+        "unsupported": true
+      },
+      {
+        "name": "strafe",
+        "ret": "void",
+        "params": [
+          {
+            "type": "double",
+            "name": "distance_in"
+          },
+          {
+            "type": "double",
+            "name": "time_limit_msec"
+          },
+          {
+            "type": "bool",
+            "name": "exit",
+            "def": "true"
+          },
+          {
+            "type": "double",
+            "name": "max_output",
+            "def": "12"
+          }
+        ],
+        "unsupported": true
+      },
+      {
+        "name": "waitForMotion",
+        "ret": "void",
+        "params": []
+      },
+      {
+        "name": "waitUntilTraveled",
+        "ret": "void",
+        "params": [
+          {
+            "type": "double",
+            "name": "distance_in"
+          }
+        ]
+      },
+      {
+        "name": "waitUntilTurned",
+        "ret": "void",
+        "params": [
+          {
+            "type": "double",
+            "name": "angle_deg"
+          }
+        ]
+      },
+      {
+        "name": "waitUntilNear",
+        "ret": "void",
+        "params": [
+          {
+            "type": "double",
+            "name": "x"
+          },
+          {
+            "type": "double",
+            "name": "y"
+          },
+          {
+            "type": "double",
+            "name": "radius_in"
+          }
+        ]
+      },
+      {
+        "name": "cancelMotion",
+        "ret": "void",
+        "params": []
+      },
+      {
+        "name": "isMotionRunning",
+        "ret": "bool",
+        "params": []
+      },
+      {
+        "name": "setPose",
+        "ret": "void",
+        "params": [
+          {
+            "type": "double",
+            "name": "x"
+          },
+          {
+            "type": "double",
+            "name": "y"
+          },
+          {
+            "type": "double",
+            "name": "heading_deg"
+          }
+        ]
+      },
+      {
+        "name": "startMcl",
+        "ret": "void",
+        "params": []
+      },
+      {
+        "name": "resetPositionFront",
+        "ret": "bool",
+        "params": []
+      },
+      {
+        "name": "resetPositionBack",
+        "ret": "bool",
+        "params": []
+      },
+      {
+        "name": "resetPositionLeft",
+        "ret": "bool",
+        "params": []
+      },
+      {
+        "name": "resetPositionRight",
+        "ret": "bool",
+        "params": []
+      },
+      {
+        "name": "matchLoad",
+        "ret": "bool",
+        "params": [
+          {
+            "type": "MatchLoadType",
+            "name": "type"
+          },
+          {
+            "type": "MatchLoader",
+            "name": "loader",
+            "def": "LOADER_RED_BOTTOM"
+          },
+          {
+            "type": "MatchLoadPinColor",
+            "name": "pin",
+            "def": "PIN_ANY"
+          }
+        ]
+      },
+      {
+        "name": "matchLoadPinsLeft",
+        "ret": "int",
+        "params": [],
+        "doc": "Both colors"
+      },
+      {
+        "name": "matchLoadRedPinsLeft",
+        "ret": "int",
+        "params": [],
+        "doc": "red/yellow"
+      },
+      {
+        "name": "matchLoadBluePinsLeft",
+        "ret": "int",
+        "params": [],
+        "doc": "blue/yellow"
+      },
+      {
+        "name": "matchLoadCupsLeft",
+        "ret": "int",
+        "params": []
+      },
+      {
+        "name": "resetMatchLoads",
+        "ret": "void",
+        "params": [],
+        "doc": "Puts the counts back to a full set (e.g. before running a Skills auton again without restarting)"
+      },
+      {
+        "name": "driveProfiled",
+        "ret": "void",
+        "params": [
+          {
+            "type": "double",
+            "name": "distance_in"
+          },
+          {
+            "type": "double",
+            "name": "time_limit_msec"
+          },
+          {
+            "type": "bool",
+            "name": "exit",
+            "def": "true"
+          },
+          {
+            "type": "double",
+            "name": "max_speed",
+            "def": "0"
+          }
+        ],
+        "unsupported": true
+      },
+      {
+        "name": "turnProfiled",
+        "ret": "void",
+        "params": [
+          {
+            "type": "double",
+            "name": "angle_deg"
+          },
+          {
+            "type": "double",
+            "name": "time_limit_msec"
+          },
+          {
+            "type": "bool",
+            "name": "exit",
+            "def": "true"
+          },
+          {
+            "type": "double",
+            "name": "max_speed",
+            "def": "0"
+          }
+        ],
+        "unsupported": true
+      },
+      {
+        "name": "turnProfiled",
+        "ret": "void",
+        "params": [
+          {
+            "type": "double",
+            "name": "angle_deg"
+          },
+          {
+            "type": "TurnDirection",
+            "name": "direction"
+          },
+          {
+            "type": "double",
+            "name": "time_limit_msec"
+          },
+          {
+            "type": "bool",
+            "name": "exit",
+            "def": "true"
+          },
+          {
+            "type": "double",
+            "name": "max_speed",
+            "def": "0"
+          }
+        ],
+        "unsupported": true
+      },
+      {
+        "name": "followPath",
+        "ret": "void",
+        "params": [
+          {
+            "type": "const Path&",
+            "name": "path"
+          },
+          {
+            "type": "double",
+            "name": "time_limit_msec"
+          },
+          {
+            "type": "bool",
+            "name": "reverse",
+            "def": "false"
+          },
+          {
+            "type": "bool",
+            "name": "exit",
+            "def": "true"
+          },
+          {
+            "type": "double",
+            "name": "max_speed",
+            "def": "0"
+          },
+          {
+            "type": "double",
+            "name": "lookahead",
+            "def": "0"
+          }
+        ],
+        "unsupported": true
+      },
+      {
+        "name": "followPathRamsete",
+        "ret": "void",
+        "params": [
+          {
+            "type": "const Path&",
+            "name": "path"
+          },
+          {
+            "type": "double",
+            "name": "time_limit_msec"
+          },
+          {
+            "type": "bool",
+            "name": "reverse",
+            "def": "false"
+          },
+          {
+            "type": "bool",
+            "name": "exit",
+            "def": "true"
+          },
+          {
+            "type": "double",
+            "name": "max_speed",
+            "def": "0"
+          }
+        ],
+        "unsupported": true
+      },
+      {
+        "name": "degToRad",
+        "ret": "double",
+        "params": [
+          {
+            "type": "double",
+            "name": "deg"
+          }
+        ]
+      },
+      {
+        "name": "radToDeg",
+        "ret": "double",
+        "params": [
+          {
+            "type": "double",
+            "name": "rad"
+          }
+        ]
+      },
+      {
+        "name": "turnTarget",
+        "ret": "double",
+        "params": [
+          {
+            "type": "double",
+            "name": "angle_deg"
+          },
+          {
+            "type": "double",
+            "name": "heading_deg"
+          },
+          {
+            "type": "int",
+            "name": "direction"
+          }
+        ]
+      },
+      {
+        "name": "getRadius",
+        "ret": "double",
+        "params": [
+          {
+            "type": "double",
+            "name": "x"
+          },
+          {
+            "type": "double",
+            "name": "y"
+          },
+          {
+            "type": "double",
+            "name": "x1"
+          },
+          {
+            "type": "double",
+            "name": "y1"
+          },
+          {
+            "type": "double",
+            "name": "angle"
+          }
+        ]
+      }
+    ]
+  }
 }

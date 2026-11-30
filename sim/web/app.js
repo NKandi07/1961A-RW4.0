@@ -129,7 +129,7 @@
     local('current', id);
     loadDraft(r);
     state.prevRun = null; state.lastRun = null;
-    viewer.clearRun(); viewer.setGhost(null);
+    viewer.clearRun(); viewer.setGhost(null); setLine(0);
     setPlayback(null);
     renderRoutes();
     $('resultsBody').hidden = true; $('resultsEmpty').hidden = false;
@@ -145,8 +145,7 @@
     $('startY').value = r.start ? r.start.y : -60;
     $('startH').value = r.start ? r.start.heading : 0;
     $('code').value = r.code || '';
-    refreshEntryChoices();
-    $('routeEntry').value = r.entry || '';
+    refreshEntryChoices(r.entry || '');
     renderHistory();
     updateGutter();
     clearErrors();
@@ -163,14 +162,17 @@
     d.code = $('code').value;
     d.entry = $('routeEntry').value || d.entry;
   }
-  function refreshEntryChoices() {
+  function refreshEntryChoices(preferred) {
     const sel = $('routeEntry');
     const funcs = window.RWTranslate.splitFunctions($('code').value).map(f => f.name);
-    const cur = sel.value || (state.draft && state.draft.entry);
+    const cur = preferred !== undefined ? preferred : (sel.value || (state.draft && state.draft.entry));
     sel.replaceChildren();
     for (const f of funcs) { const o = el('option', null, f + '()'); o.value = f; sel.append(o); }
-    if (!funcs.length) { const o = el('option', null, 'no functions yet'); o.value = ''; sel.append(o); }
-    sel.value = funcs.includes(cur) ? cur : (funcs[funcs.length - 1] || '');
+    // Keep the chosen start function even while the code can't be read mid-edit (an unclosed brace
+    // hides it for a moment); switching to another function silently changed what Run starts.
+    if (cur && !funcs.includes(cur)) { const o = el('option', null, cur + '() (not found yet)'); o.value = cur; sel.prepend(o); }
+    if (!funcs.length && !cur) { const o = el('option', null, 'no functions yet'); o.value = ''; sel.append(o); }
+    sel.value = cur || (funcs[funcs.length - 1] || '');
   }
   function previewStart() {
     const d = state.draft;
@@ -214,17 +216,46 @@
       else setStatus('Not saved: ' + (e && e.message ? e.message : 'try again'), 'warn');
     } finally { state.saving = false; }
   }
+  const when = at => new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   function renderHistory() {
     const sel = $('history');
     sel.replaceChildren();
-    const o0 = el('option', null, 'Earlier versions'); o0.value = ''; sel.append(o0);
-    const h = (state.draft && state.draft.history) || [];
-    h.slice().reverse().forEach((v, i) => {
-      const o = el('option', null, new Date(v.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
-      o.value = String(h.length - 1 - i);
-      sel.append(o);
-    });
-    sel.disabled = h.length === 0;
+    const o0 = el('option', null, 'Saves and earlier versions'); o0.value = ''; sel.append(o0);
+    const saves = (state.draft && state.draft.saves) || [], h = (state.draft && state.draft.history) || [];
+    if (saves.length) {
+      const g = document.createElement('optgroup'); g.label = 'Your saves';
+      saves.slice().reverse().forEach((v, i) => {
+        const o = el('option', null, when(v.at) + (v.score ? ' · ' + v.score : ''));
+        o.value = 's' + (saves.length - 1 - i); g.append(o);
+      });
+      sel.append(g);
+    }
+    if (h.length) {
+      const g = document.createElement('optgroup'); g.label = 'Autosaved';
+      h.slice().reverse().forEach((v, i) => { const o = el('option', null, when(v.at)); o.value = 'h' + (h.length - 1 - i); g.append(o); });
+      sel.append(g);
+    }
+    sel.disabled = !saves.length && !h.length;
+  }
+  // Save button: a save point of everything about the route right now (code, start function, mode,
+  // alliance, start pose and its last score). Kept apart from autosave, up to 30.
+  async function savePoint() {
+    if (!state.draft) return;
+    if (state.readOnly) { toast('This view cannot save. Use Download savefile to keep it.'); return; }
+    readForm();
+    const d = state.draft;
+    d.saves = Array.isArray(d.saves) ? d.saves : [];
+    const last = d.saves[d.saves.length - 1];
+    const snap = { at: new Date().toISOString(), code: d.code, entry: d.entry, mode: d.mode, alliance: d.alliance, start: Object.assign({}, d.start), score: d.lastScore || '' };
+    if (last && last.code === snap.code && last.entry === snap.entry && JSON.stringify(last.start) === JSON.stringify(snap.start) && last.mode === snap.mode) {
+      toast('Already saved: nothing changed since ' + when(last.at)); return;
+    }
+    d.saves.push(snap);
+    let dropped = false;
+    while (d.saves.length > 30) { d.saves.shift(); dropped = true; }
+    state.dirty = true;
+    await saveNow();
+    if (!state.dirty) toast('Saved' + (snap.score ? ' (' + snap.score + ')' : '') + (dropped ? '. The oldest save was removed (30 kept).' : '. Find it under Saves and earlier versions.'));
   }
 
   async function newRoute(from) {
@@ -243,7 +274,7 @@
   // Savefiles: one route as a .json file to download and open again later
   // ---------------------------------------------------------------------------
   function savefileText(d) {
-    const route = { name: d.name, entry: d.entry, code: d.code, mode: d.mode, alliance: d.alliance, start: d.start, history: d.history || [] };
+    const route = { name: d.name, entry: d.entry, code: d.code, mode: d.mode, alliance: d.alliance, start: d.start, history: d.history || [], saves: d.saves || [] };
     return JSON.stringify({ routeLab: 1, savedAt: new Date().toISOString(), route }, null, 2) + '\n';
   }
   function showFallback(text, note) {
@@ -287,6 +318,7 @@
         alliance: obj.alliance === 'blue' ? 'blue' : 'red',
         start: { x: +start.x || 0, y: +start.y || 0, heading: +start.heading || 0 },
         history: Array.isArray(obj.history) ? obj.history.filter(h => h && typeof h.code === 'string').slice(-20) : [],
+        saves: Array.isArray(obj.saves) ? obj.saves.filter(h => h && typeof h.code === 'string').slice(-30) : [],
       };
     }
     // Plain route code (.cpp or .txt)
@@ -367,6 +399,31 @@
     }
     g.scrollTop = $('code').scrollTop;
   }
+  // Highlights the route line that ran last at the replay's current moment
+  let markedLine = 0;
+  function placeLineMark() {
+    const mark = $('lineMark'), code = $('code');
+    if (!markedLine) { mark.hidden = true; return; }
+    const cs = getComputedStyle(code), lh = parseFloat(cs.lineHeight) || 19.4, padTop = parseFloat(cs.paddingTop) || 8;
+    const top = padTop + (markedLine - 1) * lh - code.scrollTop;
+    mark.style.top = top + 'px'; mark.style.height = lh + 'px';
+    mark.hidden = top < -lh || top > code.clientHeight;
+  }
+  function setLine(line) {
+    line = line || 0;
+    if (line === markedLine) return;
+    const g = $('gutter');
+    if (markedLine && g.children[markedLine - 1]) g.children[markedLine - 1].classList.remove('cur');
+    markedLine = line;
+    if (line && g.children[line - 1]) g.children[line - 1].classList.add('cur');
+    // Follow the run while it plays, unless you're typing in the editor
+    const code = $('code');
+    if (line && state.playing && document.activeElement !== code) {
+      const lh = parseFloat(getComputedStyle(code).lineHeight) || 19.4, y = (line - 1) * lh;
+      if (y < code.scrollTop + lh || y > code.scrollTop + code.clientHeight - 2 * lh) code.scrollTop = Math.max(0, y - code.clientHeight / 3);
+    }
+    placeLineMark();
+  }
   function clearErrors() { for (const d of $('gutter').children) d.classList.remove('err'); $('console').replaceChildren(); }
   function markError(line) { const d = $('gutter').children[line - 1]; if (d) d.classList.add('err'); }
   function consoleLine(text, kind) { const c = $('console'); const d = el('div', 'line ' + (kind || ''), text); c.append(d); c.scrollTop = c.scrollHeight; }
@@ -374,26 +431,48 @@
   // ---------------------------------------------------------------------------
   // Running
   // ---------------------------------------------------------------------------
+  // Run state goes through a token per run, so Stop can drop a run that stops responding and a
+  // late result from it never overwrites a newer run
+  function setRunUi(running) {
+    $('runBtn').disabled = running;
+    $('runBtn').textContent = running ? 'Running…' : 'Run';
+    $('stopBtn').textContent = 'Stop';
+  }
+  function stop() {
+    pause();
+    const token = state.runToken;
+    if (!state.running || !token) return;
+    token.stop = true;
+    $('stopBtn').textContent = 'Stopping…';
+    // Normally the run ends within a moment. If it doesn't, drop it and free the page.
+    setTimeout(() => {
+      if (state.runToken !== token || !state.running) return;
+      token.dropped = true;
+      state.runToken = null; state.running = false;
+      setRunUi(false);
+      consoleLine('Stopped. The run did not respond, so it was dropped.', 'err');
+    }, 1500);
+  }
   async function run() {
-    // While running, the button stops the run
-    if (state.running) { state.stopRequested = true; $('runBtn').textContent = 'Stopping…'; $('runBtn').disabled = true; return; }
+    if (state.running) return;
     if (!state.draft) return;
     readForm();
     const d = state.draft;
     clearErrors();
+    const token = { stop: false, dropped: false };
+    state.runToken = token;
     state.running = true;
-    state.stopRequested = false;
-    $('runBtn').textContent = 'Stop';
-    $('runBtn').classList.add('stop');
+    setRunUi(true);
     const route = { name: d.name, entry: d.entry, code: d.code, shared: state.shared, mode: d.mode, alliance: d.alliance, start: d.start };
     const realistic = $('realistic').checked, seed = Math.max(1, Math.round(+$('seed').value || 1));
     try {
       const result = await window.RWRunner.runRoute(route, {
         robot: robotForRuns(), field: state.field, realistic, seed,
         log: text => consoleLine(text, 'out'),
-        onProgress: t => { if (!state.stopRequested) $('runBtn').textContent = 'Stop (' + fmt(t, 0) + ' s)'; },
-        shouldStop: () => state.stopRequested,
+        onProgress: t => { if (!token.stop) $('runBtn').textContent = 'Running… ' + fmt(t, 0) + ' s'; },
+        shouldStop: () => token.stop || token.dropped,
       });
+      if (token.dropped) return;
       state.prevRun = state.lastRun;
       state.lastRun = result;
       viewer.setData(result, $('ghostToggle').checked ? state.prevRun : null);
@@ -404,6 +483,7 @@
       if (!state.readOnly) { d.lastScore = score; state.dirty = true; saveNow(); }
       play(true);
     } catch (e) {
+      if (token.dropped) return;
       const off = e.lineOffset || 0;
       if (e.problems) for (const p of e.problems) { if (p.line > off) { markError(p.line - off); consoleLine('Line ' + (p.line - off) + ': ' + p.message, 'err'); } else consoleLine('Shared code line ' + p.line + ': ' + p.message, 'err'); }
       else {
@@ -413,10 +493,10 @@
         consoleLine((line > 0 ? 'Line ' + line + ': ' : '') + e.message, 'err');
       }
     } finally {
-      state.running = false;
-      state.stopRequested = false;
-      $('runBtn').disabled = false; $('runBtn').textContent = 'Run';
-      $('runBtn').classList.remove('stop');
+      if (state.runToken === token) {
+        state.runToken = null; state.running = false;
+        setRunUi(false);
+      }
     }
   }
 
@@ -433,9 +513,10 @@
   }
   function showIndex(i) {
     const r = state.lastRun;
-    if (!r) { $('clock').textContent = '0.00 s'; $('liveScore').replaceChildren(); return; }
+    if (!r) { $('clock').textContent = '0.00 s'; $('liveScore').replaceChildren(); setLine(0); return; }
     viewer.setIndex(i);
     $('time').value = i;
+    setLine(r.lines ? r.lines[i] : 0);
     const s = r.samples[i];
     $('clock').textContent = fmt(s[0], 2) + ' / ' + fmt(r.samples[r.samples.length - 1][0], 2) + ' s';
     const live = $('liveScore');
@@ -547,6 +628,29 @@
       return true;
     } catch (e) { if (report) msg.textContent = 'That isn\'t valid JSON: ' + e.message; return false; }
   }
+  function realTravelText(s, m) {
+    const d = m.drive || {};
+    if (+d.inches_per_motor_rev > 0) return `${fmt(+d.inches_per_motor_rev, 3)} in per motor turn (${fmt(d.inches_per_motor_rev / s.wheel_distance_in, 3)}× what the code commands)`;
+    const k = +d.travel_scale > 0 ? +d.travel_scale : 1;
+    return k === 1 ? 'same as the code (1.000×)' : `${fmt(k, 3)}× what the code commands (${fmt(s.wheel_distance_in * k, 3)} in per motor turn)`;
+  }
+  // Puts drive.travel_scale into the override JSON (dropping any inches_per_motor_rev, which would win) and saves it
+  async function setTravelScale(k) {
+    let o = {};
+    const cur = $('overrides').value;
+    try { o = cur.trim() ? JSON.parse(cur) : {}; } catch (e) { toast('Fix the JSON under "Try other values" first'); return; }
+    o.mechanisms = o.mechanisms || {};
+    o.mechanisms.drive = Object.assign({}, o.mechanisms.drive || {});
+    delete o.mechanisms.drive.inches_per_motor_rev;
+    if (k === 1) delete o.mechanisms.drive.travel_scale; else o.mechanisms.drive.travel_scale = +k.toFixed(4);
+    if (!Object.keys(o.mechanisms.drive).length) delete o.mechanisms.drive;
+    if (!Object.keys(o.mechanisms).length) delete o.mechanisms;
+    const text = Object.keys(o).length ? JSON.stringify(o, null, 2) : '';
+    $('overrides').value = text; state.overridesText = text;
+    applyOverridesText(text, true);
+    try { await store.saveConfig('robot', { overrides: text }); state.overridesDirty = false; toast(k === 1 ? 'Drive travel reset to match the code' : `Drive travel set to ${fmt(k, 3)}× what the code commands`); }
+    catch (e) { toast('Not saved: ' + (e.message || e.code)); }
+  }
   function renderRobotSummary() {
     if (!state.robot) return;
     const r = robotForRuns(), s = r.settings, m = r.mechanisms || {};
@@ -555,7 +659,7 @@
     const add = (k, v) => grid.append(el('span', 'k', k), el('span', null, v));
     add('Drive', `${r.devices[r.drive.left].members.length}+${r.devices[r.drive.right].members.length} motors, ${s.drive_motor_rpm || 600} rpm, track ${s.distance_between_wheels} in`);
     add('wheel_distance_in (code)', fmt(s.wheel_distance_in, 3) + ' in per motor turn');
-    add('Real travel', m.drive && m.drive.inches_per_motor_rev ? m.drive.inches_per_motor_rev + ' in per motor turn' : 'same as the code');
+    add('Real travel', realTravelText(s, m));
     add('Tracking wheels', `${s.using_vertical_tracker ? 'vertical' : ''}${s.using_vertical_tracker && s.using_horizontal_tracker ? ' + ' : ''}${s.using_horizontal_tracker ? 'horizontal' : ''}` || 'none');
     add('Drive PID', `${s.distance_kp} / ${s.distance_ki} / ${s.distance_kd}`);
     add('Turn PID', `${s.turn_kp} / ${s.turn_ki} / ${s.turn_kd}`);
@@ -571,6 +675,9 @@
   // ---------------------------------------------------------------------------
   function bind() {
     $('runBtn').addEventListener('click', run);
+    $('stopBtn').addEventListener('click', stop);
+    $('saveBtn').addEventListener('click', savePoint);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && (state.running || state.playing)) { e.preventDefault(); stop(); } });
     $('playBtn').addEventListener('click', () => (state.playing ? pause() : play(false)));
     $('time').addEventListener('input', () => { pause(); const i = +$('time').value; state.simTime = state.lastRun ? state.lastRun.samples[i][0] : 0; showIndex(i); });
     $('ghostToggle').addEventListener('change', () => viewer.setGhost($('ghostToggle').checked ? state.prevRun : null));
@@ -580,12 +687,12 @@
     }
     $('routeMode').addEventListener('change', () => { $('allianceWrap').hidden = $('routeMode').value === 'skills'; });
     const code = $('code');
-    code.addEventListener('input', () => { updateGutter(); changed(); clearTimeout(code.entryTimer); code.entryTimer = setTimeout(refreshEntryChoices, 600); });
-    code.addEventListener('scroll', () => { $('gutter').scrollTop = code.scrollTop; });
+    code.addEventListener('input', () => { updateGutter(); changed(); clearTimeout(code.entryTimer); code.entryTimer = setTimeout(() => refreshEntryChoices(), 600); });
+    code.addEventListener('scroll', () => { $('gutter').scrollTop = code.scrollTop; placeLineMark(); });
     code.addEventListener('keydown', e => {
       if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); const s = code.selectionStart; code.setRangeText('  ', s, code.selectionEnd, 'end'); updateGutter(); changed(); }
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); run(); }
-      if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); saveNow(); }
+      if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); savePoint(); }
     });
     $('placeBtn').addEventListener('click', () => {
       state.picking = !state.picking;
@@ -595,7 +702,7 @@
         $('startX').value = x; $('startY').value = y;
         state.picking = false; $('placeBtn').setAttribute('aria-pressed', 'false'); $('placeBtn').textContent = 'Place on field';
         viewer.setPicking(null);
-        if (state.lastRun) { state.lastRun = null; viewer.clearRun(); setPlayback(null); }
+        if (state.lastRun) { state.lastRun = null; viewer.clearRun(); setPlayback(null); setLine(0); }
         changed(); previewStart();
       } : null);
     });
@@ -636,19 +743,42 @@
     $('history').addEventListener('change', () => {
       const i = $('history').value;
       if (i === '' || !state.draft) return;
-      const v = state.draft.history[+i];
-      $('code').value = v.code;
-      updateGutter(); refreshEntryChoices(); changed();
-      toast('Restored the version from ' + new Date(v.at).toLocaleString());
+      const isSave = i[0] === 's';
+      const v = (isSave ? state.draft.saves : state.draft.history)[+i.slice(1)];
       $('history').value = '';
+      if (!v) return;
+      // The current code goes into Autosaved first, so restoring never loses anything
+      const d = state.draft;
+      d.history = Array.isArray(d.history) ? d.history : [];
+      if ($('code').value !== v.code) { d.history.push({ at: new Date().toISOString(), code: $('code').value }); while (d.history.length > 20) d.history.shift(); }
+      $('code').value = v.code;
+      if (isSave) {
+        if (v.mode) { $('routeMode').value = v.mode; $('allianceWrap').hidden = v.mode === 'skills'; }
+        if (v.alliance) $('routeAlliance').value = v.alliance;
+        if (v.start) { $('startX').value = v.start.x; $('startY').value = v.start.y; $('startH').value = v.start.heading; previewStart(); }
+      }
+      updateGutter(); refreshEntryChoices(isSave && v.entry ? v.entry : undefined); changed();
+      toast('Restored ' + (isSave ? 'your save' : 'the version') + ' from ' + new Date(v.at).toLocaleString() + '. What you had is under Autosaved.');
     });
     $('overrides').addEventListener('input', () => { state.overridesDirty = true; });
     $('saveOverrides').addEventListener('click', async () => {
       const text = $('overrides').value;
       if (!applyOverridesText(text, true)) return;
-      try { await store.saveConfig('robot', { overrides: text }); state.overridesDirty = false; toast('Robot settings saved'); }
+      try { await store.saveConfig('robot', { overrides: text }); state.overridesText = text; state.overridesDirty = false; toast('Robot settings saved'); }
       catch (e) { toast('Not saved: ' + (e.message || e.code)); }
     });
+    const calPreview = () => {
+      const c = +$('calCommanded').value, r = +$('calMeasured').value;
+      $('calMsg').textContent = c > 0 && r > 0 ? `The robot drives ${fmt(r / c, 3)}× what the code commands.` : 'Enter both distances.';
+    };
+    $('calCommanded').addEventListener('input', calPreview);
+    $('calMeasured').addEventListener('input', calPreview);
+    $('calApply').addEventListener('click', () => {
+      const c = +$('calCommanded').value, r = +$('calMeasured').value;
+      if (!(c > 0 && r > 0)) { $('calMsg').textContent = 'Enter both distances.'; return; }
+      setTravelScale(r / c);
+    });
+    $('calReset').addEventListener('click', () => setTravelScale(1));
     $('resetOverrides').addEventListener('click', () => { $('overrides').value = ''; state.overridesDirty = true; applyOverridesText('', true); });
     $('sharedCode').addEventListener('input', () => { state.sharedDirty = true; });
     $('saveShared').addEventListener('click', async () => {
@@ -695,6 +825,8 @@
     }
     viewer = window.RWViewer.create({ canvas: $('field'), host3d: $('view3dHost'), field: state.field, mechanisms: state.robot.mechanisms });
     viewer.resize();
+    // Autocomplete and parameter hints in the code editor (registered before bind() so it sees keys first)
+    window.RWComplete.create({ textarea: $('code'), host: document.querySelector('.editor'), robot: () => state.robot, shared: () => state.shared });
     bind();
     renderRobotSummary();
     $('seedList').textContent = state.seeds.map(s => s.name).join(', ') || 'none';

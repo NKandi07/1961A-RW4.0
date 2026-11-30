@@ -4,7 +4,6 @@ void exampleAuton();
 void exampleAuton2();
 void southAuton();
 void southSkills();
-void southSkillsPart2();
 void redGoalRush();
 void asyncExample();
 void pathExample();

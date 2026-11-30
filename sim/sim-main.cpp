@@ -220,8 +220,9 @@ int main(int argc, char** argv) {
     if (!rwsim::game::load(opt.game, err)) { std::fprintf(stderr, "Can't load the Override game: %s\n", err.c_str()); std::exit(1); }
     if (!opt.set_size) robot.robot_size_in = std::max(rwsim::game::robotLength(), rwsim::game::robotWidth());
     // How far the real robot moves per drive motor turn, if it differs from wheel_distance_in
-    if (rwsim::game::driveInchesPerRev() > 0) {
-      robot.inches_per_motor_rev = rwsim::game::driveInchesPerRev();
+    if (rwsim::game::driveInchesPerRev() > 0 || rwsim::game::driveTravelScale() != 1) {
+      robot.inches_per_motor_rev = rwsim::game::driveInchesPerRev() > 0 ? rwsim::game::driveInchesPerRev()
+                                                                         : wheel_distance_in * rwsim::game::driveTravelScale();
       std::printf("Drive: the robot moves %.2f in per motor turn (sim/robot-mechanisms.json); the code's wheel_distance_in is %.2f\n",
                   robot.inches_per_motor_rev, wheel_distance_in);
     }

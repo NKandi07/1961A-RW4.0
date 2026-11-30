@@ -21,7 +21,7 @@
       robot: {
         left_ports: portsOf(robotCfg.drive.left), right_ports: portsOf(robotCfg.drive.right),
         track_width_in: S.distance_between_wheels,
-        inches_per_motor_rev: game.driveInchesPerRev || S.wheel_distance_in,
+        inches_per_motor_rev: game.driveInchesPerRev || S.wheel_distance_in * (game.driveTravelScale || 1),
         horizontal: tracker(S.using_horizontal_tracker, robotCfg.drive.horizontal_tracker, 'horizontal_tracker_dist_from_center', 'horizontal_tracker_diameter'),
         vertical: tracker(S.using_vertical_tracker, robotCfg.drive.vertical_tracker, 'vertical_tracker_dist_from_center', 'vertical_tracker_diameter'),
         size: Math.max(game.robotLength, game.robotWidth),
@@ -49,6 +49,10 @@
       e.lineOffset = sharedLines;
       throw e;
     }
+    // Route line that ran last, counted in the route's own code (not Shared code)
+    let lastLine = 0;
+    runtime.rt.__ln = n => { lastLine = n; };
+    engine.setLineSource(() => (lastLine > sharedLines ? lastLine - sharedLines : 0));
     const entry = compiled.functions[route.entry];
     if (typeof entry !== 'function') {
       const found = compiled.names.length ? compiled.names.join(', ') : 'none';

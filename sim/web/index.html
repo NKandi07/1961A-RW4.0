@@ -56,6 +56,9 @@
   /* Routes rail */
   .rail { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
   .rail-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .cal-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .cal-row label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+  .cal-row input { width: 110px; }
   #routeList { display: flex; flex-direction: column; gap: 4px; }
   .route { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; text-align: left; padding: 8px 10px; background: transparent; border: 1px solid transparent; border-radius: 8px; }
   .route:hover { background: var(--panel-2); }
@@ -101,14 +104,36 @@
   #routeName { width: 100%; font-weight: 600; }
   .editor { display: grid; grid-template-columns: auto 1fr; border: 1px solid var(--line); border-radius: 8px; background: var(--code-bg); overflow: hidden; height: min(52vh, 520px); min-height: 260px; }
   #gutter { overflow: hidden; padding: 8px 6px 8px 10px; font: 12.5px/1.55 var(--mono); color: var(--muted); text-align: right; user-select: none; border-right: 1px solid var(--line); min-width: 42px; }
+  .editor { position: relative; }
+  #lineMark { position: absolute; left: 0; right: 0; background: color-mix(in srgb, var(--accent) 24%, transparent); border-left: 3px solid var(--accent); pointer-events: none; }
+  #code { position: relative; }
+  #gutter div.cur { color: var(--text); font-weight: 700; }
   #gutter div.err { background: var(--err-bg); color: var(--warn); font-weight: 600; border-radius: 3px; }
   #code { resize: none; border: 0; outline: none; padding: 8px 10px; font: 12.5px/1.55 var(--mono); background: transparent; white-space: pre; overflow: auto; tab-size: 2; min-width: 0; }
   #code:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
   .runbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   #runBtn { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font: 700 15px var(--display); letter-spacing: 0.04em; padding: 7px 22px; }
-  #runBtn.stop { background: var(--warn); border-color: var(--warn); color: #fff; }
+  #saveBtn { font: 700 15px var(--display); letter-spacing: 0.04em; padding: 7px 16px; }
+  #stopBtn { border-color: var(--warn); color: var(--warn); font: 700 15px var(--display); letter-spacing: 0.04em; padding: 7px 16px; }
   .check { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
   #seed { width: 64px; }
+  /* Autocomplete */
+  .ac-pop, .ac-hint { position: absolute; z-index: 5; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.18); font: 12px/1.45 var(--mono); max-width: min(560px, calc(100% - 8px)); }
+  .ac-pop { padding: 4px; min-width: 260px; }
+  .ac-item { display: flex; gap: 10px; align-items: baseline; padding: 3px 8px; border-radius: 5px; cursor: pointer; white-space: nowrap; overflow: hidden; }
+  .ac-item.sel { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .ac-name { font-weight: 600; color: var(--text); }
+  .ac-detail { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+  .ac-item.k-device .ac-name { color: var(--blue); }
+  .ac-item.k-value .ac-name { color: var(--good); }
+  .ac-item.k-yours .ac-name::after { content: " (yours)"; font-weight: 400; color: var(--muted); }
+  .ac-item.k-unsupported { opacity: .55; }
+  .ac-doc { color: var(--muted); padding: 5px 8px 3px; border-top: 1px solid var(--line); margin-top: 3px; white-space: normal; font-family: var(--body); }
+  .ac-hint { padding: 5px 9px; pointer-events: none; }
+  .ac-sig { color: var(--muted); white-space: normal; }
+  .ac-sig .ac-cur { color: var(--text); font-weight: 700; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+  .ac-sig .ac-opt { font-style: italic; }
+  .ac-warn { color: var(--warn); }
   #console { font: 12px/1.5 var(--mono); background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; max-height: 140px; overflow: auto; }
   #console:empty::before { content: "Messages from printf() and errors show here."; color: var(--muted); }
   #console .err { color: var(--warn); }
@@ -240,14 +265,17 @@
           </div>
         </div>
         <div class="editor">
+          <div id="lineMark" hidden aria-hidden="true"></div>
           <div id="gutter" aria-hidden="true"></div>
           <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Route code (C++)"></textarea>
         </div>
         <div class="runbar">
           <button id="runBtn" type="button">Run</button>
+          <button id="stopBtn" type="button">Stop</button>
+          <button id="saveBtn" type="button" title="Save this version of the route (Ctrl+S)">Save</button>
           <label class="check"><input type="checkbox" id="realistic" checked> Realistic (slip, IMU drift)</label>
           <label class="check">Seed <input type="number" id="seed" value="1" min="1" step="1"></label>
-          <select id="history" aria-label="Restore an earlier version" disabled></select>
+          <select id="history" aria-label="Restore a save or an earlier version" disabled></select>
           <button id="downloadBtn" type="button">Download savefile</button>
           <button id="copyCpp" type="button">Copy C++</button>
           <button id="copyStart" type="button">Copy start</button>
@@ -255,7 +283,7 @@
         <p class="note" id="copyFallbackNote" hidden></p>
         <textarea id="copyFallback" hidden readonly aria-label="Text to copy"></textarea>
         <div id="console" aria-live="polite"></div>
-        <p class="note">Ctrl+Enter runs, Ctrl+S saves. Edits save on their own.</p>
+        <p class="note">Suggestions show as you type (↑↓ to pick, Tab or Enter to accept, Ctrl+Space to ask). Ctrl+Enter runs, Esc stops, Ctrl+S or Save keeps a save point you can go back to. Edits also save on their own. While a run plays back, the line it ran last is highlighted.</p>
       </div>
 
       <div class="tabpanel" id="panelResults" role="tabpanel" aria-labelledby="tabResults" hidden>
@@ -271,8 +299,18 @@
         <div class="card"><div class="label">From the robot's code</div><div class="grid" id="robotGrid"></div>
           <p class="note">Made from <code>custom/src/robot-config.cpp</code> and <code>sim/robot-mechanisms.json</code>.</p></div>
         <div class="card">
+          <div class="label">Drive distance calibration</div>
+          <p class="note">If routes drive farther or shorter on the real robot than here, run <code>driveTo(48)</code> on the real robot, measure how far it went, and enter both.</p>
+          <div class="cal-row">
+            <label>Commanded (in) <input id="calCommanded" type="number" inputmode="decimal" step="0.1" min="0" value="48"></label>
+            <label>Measured (in) <input id="calMeasured" type="number" inputmode="decimal" step="0.1" min="0" placeholder="e.g. 47.2"></label>
+          </div>
+          <div class="rail-actions"><button id="calApply" type="button">Apply</button><button id="calReset" type="button">Match the code (1:1)</button></div>
+          <span class="note" id="calMsg"></span>
+        </div>
+        <div class="card">
           <div class="label">Try other values</div>
-          <p class="note">JSON that changes settings for every run here, without touching the code. For example <code>{"settings": {"turn_kp": 0.9, "distance_kd": 6}, "mechanisms": {"drive": {"inches_per_motor_rev": 5.3}}}</code></p>
+          <p class="note">JSON that changes settings for every run here, without touching the code. For example <code>{"settings": {"turn_kp": 0.9, "distance_kd": 6}, "mechanisms": {"drive": {"travel_scale": 1.02}}}</code></p>
           <textarea class="json" id="overrides" spellcheck="false" aria-label="Setting overrides (JSON)"></textarea>
           <div class="rail-actions"><button id="saveOverrides" type="button">Save settings</button><button id="resetOverrides" type="button">Clear</button></div>
           <span class="note" id="overridesMsg"></span>
@@ -317,6 +355,7 @@
 <script src="translate.js"></script>
 <script src="runner.js"></script>
 <script src="viewer.js"></script>
+<script src="complete.js"></script>
 <script src="app.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>

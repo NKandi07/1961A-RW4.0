@@ -92,7 +92,8 @@ struct Points { double alliance_half = 5, yellow_half = 10, midfield = 8, bonus 
 
 std::vector<Rect> shape;
 double robot_length = 12.625, robot_width = 12.625, robot_height = 14;
-double drive_inches_per_rev = 0;  // 0 = use the code's wheel_distance_in
+double drive_inches_per_rev = 0;  // 0 = use the code's wheel_distance_in (times drive_travel_scale)
+double drive_travel_scale = 1;    // real inches per commanded inch
 MechPorts ports;
 double lift_in_per_deg = 0.0082, lift_max = 22;
 double claw_x = 0, claw_y = -6.9, claw_reach = 1.8, claw_grip = 2.0, place_tol = 1.0;
@@ -775,6 +776,7 @@ const std::vector<Rect>& robotShape() { return shape; }
 double robotLength() { return robot_length; }
 double robotWidth() { return robot_width; }
 double driveInchesPerRev() { return drive_inches_per_rev; }
+double driveTravelScale() { return drive_travel_scale; }
 double liftHeight() { return lift_h; }
 bool clawClosed() { return !claw_was_open; }
 
@@ -921,6 +923,8 @@ bool load(const Config& cfg, std::string& error) {
   robot_width = r["width"].num(12.625);
   robot_height = r["height"].num(14);
   drive_inches_per_rev = mech["drive"]["inches_per_motor_rev"].num(0);
+  drive_travel_scale = mech["drive"]["travel_scale"].num(1);
+  if (!(drive_travel_scale > 0)) drive_travel_scale = 1;
   shape.clear();
   for (size_t i = 0; i < r["shape"].size(); i++) {
     const json::Value& s = r["shape"][i];
@@ -954,7 +958,9 @@ bool load(const Config& cfg, std::string& error) {
     ports.roller_port = (int32_t)t["port"].num(0) - 1;
     roller_reach = t["reach"].num(3.0);
     roller_max_off = t["max_angle_off_deg"].num(35) * PI / 180;
-    roller_ratio = t["toggle_deg_per_motor_deg"].num(-0.1667);
+    // Toggle degrees per motor degree: one flip (120 deg) per motor_revs_per_flip turns, reverse = forward through the faces
+    double revs_per_flip = t["motor_revs_per_flip"].num(0);
+    roller_ratio = revs_per_flip > 0 ? -120.0 / (360.0 * revs_per_flip) : t["toggle_deg_per_motor_deg"].num(-1.0 / 3.0);
   }
 
   // The Preload (SG5; Skills uses a red/yellow Pin per RSC2c)
@@ -1129,6 +1135,7 @@ void step(double now_ms, double x, double y, double heading_rad, const MechInput
     bool facing = dot(fwd, normal) >= std::cos(roller_max_off);
     t.touched = has_roller && gap <= roller_reach && std::fabs(along) <= toggle_len / 2 + 1 && facing;
     if (t.touched) t.angle += roller_ratio * d_roller;
+    else t.angle = std::round(t.angle / 120.0) * 120.0;  // Let go: settles onto its nearest face
     std::string color = toggleColor(t.quadrant);
     if (!t.touched && color != t.last_color) {
       event("Toggle " + t.id + " is set to " + color);

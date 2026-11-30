@@ -13,6 +13,41 @@ const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const exists = p => fs.existsSync(path.join(ROOT, p));
 
 // ---- robot-config.cpp ----
+
+// The commands routes can call, with their parameters, read from RW's headers for the editor's
+// autocomplete. Only ones Route Lab's runtime (rw.js) has; ones it stubs are marked unsupported.
+function apiFromHeaders() {
+  const rw = read('sim/web/rw.js');
+  const rtBlock = rw.slice(rw.indexOf('const rt = {'), rw.indexOf('__guard:'));
+  const out = [], seen = new Set();
+  for (const file of ['include/motor-control.h', 'include/match-load.h', 'include/path-following.h', 'include/utils.h']) {
+    if (!exists(file)) continue;
+    const src = read(file).replace(/\r\n?/g, '\n');
+    const re = /^[ \t]*(void|bool|double|int|float)\s+(\w+)\s*\(([^)]*)\)\s*;[ \t]*(?:\/\/[ \t]*(.*))?$/gm;
+    let m;
+    while ((m = re.exec(src))) {
+      const [, ret, name, rawParams, trailing] = m;
+      const has = new RegExp(`\\b${name}\\b`).test(rtBlock);
+      if (!has) continue;
+      const unsupported = rtBlock.includes(`unsupported('${name}')`);
+      // A comment block right above the declaration, if any
+      const before = src.slice(0, m.index).split('\n');
+      const doc = [];
+      for (let i = before.length - 2; i >= 0 && /^\s*\/\//.test(before[i]); i--) doc.unshift(before[i].replace(/^\s*\/\/\s?/, ''));
+      const params = rawParams.split(',').map(x => x.replace(/\s+/g, ' ').trim()).filter(x => x && x !== 'void').map(x => {
+        const [decl, def] = x.split('=').map(y => y.trim());
+        const nm = (decl.match(/[&*]?\s*(\w+)$/) || [, ''])[1];
+        return { type: decl.slice(0, decl.length - nm.length).trim().replace(/\s*&$/, '&'), name: nm, def: def === undefined ? undefined : def };
+      });
+      const key = name + '(' + params.map(q => q.type).join(',') + ')';
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ name, ret, params, doc: (trailing || doc.join(' ')).trim() || undefined, unsupported: unsupported || undefined });
+    }
+  }
+  return { functions: out };
+}
+
 function parseConfig(src) {
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
   const devices = {};
@@ -103,6 +138,7 @@ function main() {
     settings: cfg.settings,
     mechanisms: mech,
     pre_auton_digital_off: preAutonOff(userSrc),
+    api: apiFromHeaders(),
   };
   for (const k of ['left', 'right']) if (!cfg.devices[robot.drive[k]]) throw new Error(`robot-config.cpp has no ${robot.drive[k]} motor_group`);
   const out = path.join(__dirname);

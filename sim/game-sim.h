@@ -47,6 +47,8 @@ double robotLength();
 double robotWidth();
 // Real travel per drive motor turn from sim/robot-mechanisms.json, or 0 to trust wheel_distance_in
 double driveInchesPerRev();
+// Real inches driven per inch the code commands (sim/robot-mechanisms.json drive.travel_scale, default 1)
+double driveTravelScale();
 
 // Puts the robot at its start (and its Preload in the claw)
 void start(double x, double y, double heading_rad);

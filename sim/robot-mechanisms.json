@@ -5,7 +5,7 @@
     "length": 12.625,
     "width": 12.625,
     "height": 14,
-    "size_note": "12.625 in comes from the comment in southSkillsPart2(). Width assumed square. Height estimated.",
+    "size_note": "12.625 in comes from the comment in southSkills(). Width assumed square. Height estimated.",
     "shape_note": "Rectangles in the robot's frame (x = right, y = forward, inches). The back has a notch so a Goal can slide under the claw, like the aligner the routes back into.",
     "shape": [
       {
@@ -29,8 +29,8 @@
     ]
   },
   "drive": {
-    "inches_per_motor_rev": 5.08,
-    "note": "How far the real robot moves per drive motor turn. The code says wheel_distance_in = 7.47, but the comment in southSkillsPart2() measures about 0.68 real inches per driveTo inch, so 7.47 x 0.68 = 5.08. The simulated robot moves this far; the code still uses its own number, like on the field. Remove this once wheel_distance_in is fixed."
+    "travel_scale": 0.84,
+    "note": "Real inches the robot drives per inch the code commands (1.0 = exactly what wheel_distance_in says). 0.84 is a guess between 0.68 (too short) and 1.0 (too far), from how the routes looked; replace it with a measurement. To calibrate: driveTo(48) on the real robot, measure how far it went, and set travel_scale = measured / 48. inches_per_motor_rev (real inches per drive motor turn) can be set instead and wins if both are given. The code keeps using its own wheel_distance_in, like on the field."
   },
   "lift": {
     "name": "cascade",
@@ -57,7 +57,7 @@
     "side": "front",
     "reach": 5,
     "max_angle_off_deg": 35,
-    "toggle_deg_per_motor_deg": -0.1667,
-    "note": "Estimated: 2 motor revolutions in reverse turn the field Toggle one face (120 deg), so two toggle.spinFor(reverse, 2, rev) calls turn a red-side Toggle from yellow to red, as the comment in southSkillsPart2() says."
+    "motor_revs_per_flip": 1,
+    "note": "Each motor revolution in reverse (toggle.spinFor(reverse, 1, rev)) flips the field Toggle to its next face (120 deg); forward flips it back. When the roller lets go, a Toggle left partway between faces settles onto the nearest one. motor_revs_per_flip replaces toggle_deg_per_motor_deg (which still works if motor_revs_per_flip is removed)."
   }
 }

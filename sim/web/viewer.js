@@ -101,14 +101,74 @@
         ctx.strokeStyle = css(l.alliance === 'red' ? '--red' : '--blue'); ctx.lineWidth = 2;
         ctx.strokeRect(bx, by, ls.depth * scale, ls.width * scale);
       }
-      field.toggles.forEach((t, i) => {
-        const L = field.toggle_shape.length / 2, out = 1.4;
-        const pts = t.axis === 'x' ? [[t.x - L, t.y + Math.sign(t.y) * out], [t.x + L, t.y + Math.sign(t.y) * out]] : [[t.x + Math.sign(t.x) * out, t.y - L], [t.x + Math.sign(t.x) * out, t.y + L]];
-        line(pts, colorVar(SIM ? toggleColor(i, sample) : 'yellow'), 5);
-      });
       ctx.strokeStyle = css('--wall'); ctx.lineWidth = 3;
       const [x0, y0] = px(-H, H);
       ctx.strokeRect(x0, y0, 2 * H * scale, 2 * H * scale);
+      field.toggles.forEach((t, i) => drawToggleBar(t, colorVar(SIM ? toggleColor(i, sample) : 'yellow')));
+    }
+    // Toggle as a wide bar along its wall (drawn bigger than life so its color is easy to read)
+    function drawToggleBar(t, color) {
+      const L = field.toggle_shape.length / 2, inset = 1.6, sx = Math.sign(t.x), sy = Math.sign(t.y);
+      const pts = t.axis === 'x' ? [[t.x - L, t.y - sy * inset], [t.x + L, t.y - sy * inset]]
+                                 : [[t.x - sx * inset, t.y - L], [t.x - sx * inset, t.y + L]];
+      const w = Math.max(9, 3.4 * scale);
+      ctx.save(); ctx.lineCap = 'round';
+      line(pts, css('--wall'), w + 3);
+      line(pts, color, w);
+      ctx.restore();
+    }
+    // Little bubble next to each Goal: how many Pin halves of each color show on it
+    function drawPinBubbles(objs) {
+      // Count what SHOWS, like the scoring does: a half sitting in the Goal or inside an opaque-up
+      // Cup below is hidden, and so is a top half under a clear-side-up Cup
+      const stacks = new Map();
+      for (const o of objs) {
+        if (o.state !== 2) continue;
+        const g = field.goals.find(g => Math.hypot(g.x - o.x, g.y - o.y) < 1.5);
+        if (!g) continue;
+        if (!stacks.has(g)) stacks.set(g, []);
+        stacks.get(g).push(o);
+      }
+      const counts = new Map();
+      for (const [g, chain] of stacks) {
+        chain.sort((a, b) => a.z - b.z);
+        const k = { red: 0, blue: 0, yellow: 0 };
+        chain.forEach((o, i) => {
+          if (!o.pin) return;
+          const bottomHidden = i === 0 || (!chain[i - 1].pin && chain[i - 1].opaqueUp);
+          const topHidden = i + 1 < chain.length && !chain[i + 1].pin && !chain[i + 1].opaqueUp;
+          if (!bottomHidden) k[o.bottom] = (k[o.bottom] || 0) + 1;
+          if (!topHidden) k[o.top] = (k[o.top] || 0) + 1;
+        });
+        if (k.red + k.blue + k.yellow) counts.set(g, k);
+      }
+      const R = (field.goal_base.across_flats / 2 / Math.cos(Math.PI / 8));
+      ctx.save();
+      ctx.font = '700 12.5px ui-monospace, SFMono-Regular, Consolas, monospace';
+      ctx.textBaseline = 'middle';
+      for (const [g, k] of counts) {
+        const parts = ['red', 'blue', 'yellow'].filter(c => k[c] > 0);
+        const widths = parts.map(c => 14 + ctx.measureText(String(k[c])).width);
+        const bw = widths.reduce((a, b) => a + b, 0) + 8 + (parts.length - 1) * 5, bh = 21;
+        let [gx, gy] = px(g.x, g.y);
+        // Toward the field's center, so bubbles by the walls stay on the canvas
+        const dx = g.x > 0 ? -1 : 1, dy = g.y > 0 ? 1 : -1;
+        let bx = gx + dx * (R * scale + 4) - (dx < 0 ? bw : 0), by = gy + dy * (R * scale * 0.4) - bh / 2;
+        ctx.beginPath();
+        const rr = bh / 2;
+        ctx.moveTo(bx + rr, by); ctx.lineTo(bx + bw - rr, by); ctx.arc(bx + bw - rr, by + rr, rr, -Math.PI / 2, Math.PI / 2);
+        ctx.lineTo(bx + rr, by + bh); ctx.arc(bx + rr, by + rr, rr, Math.PI / 2, Math.PI * 1.5); ctx.closePath();
+        ctx.fillStyle = css('--panel'); ctx.globalAlpha = 0.94; ctx.fill(); ctx.globalAlpha = 1;
+        ctx.strokeStyle = css('--line'); ctx.lineWidth = 1; ctx.stroke();
+        let x = bx + 6;
+        parts.forEach((c, i) => {
+          ctx.beginPath(); ctx.arc(x + 5, by + bh / 2, 5, 0, Math.PI * 2); ctx.fillStyle = colorVar(c); ctx.fill();
+          if (c === 'yellow') { ctx.strokeStyle = css('--muted'); ctx.lineWidth = 0.75; ctx.stroke(); }
+          ctx.fillStyle = css('--text'); ctx.fillText(String(k[c]), x + 13, by + bh / 2 + 0.5);
+          x += widths[i] + 5;
+        });
+      }
+      ctx.restore();
     }
     function drawStartingObjects() {
       // Before any run: the layout from the field file
@@ -204,6 +264,7 @@
         const [cx, cy] = px(s[1] + lx * Math.cos(h) + ly * Math.sin(h), s[2] - lx * Math.sin(h) + ly * Math.cos(h));
         ctx.beginPath(); ctx.arc(cx, cy, 0.9 * scale, 0, 7); ctx.strokeStyle = css(s[14] ? '--good' : '--muted'); ctx.lineWidth = 2; ctx.stroke();
       }
+      drawPinBubbles(objectsAt(index));
     }
 
     // ---- 3D view (three.js) ----
@@ -270,7 +331,7 @@
         scene.add(rim);
       }
       const toggleMeshes = field.toggles.map(t => {
-        const ts = field.toggle_shape, r = ts.triangle_height * 2 / 3;
+        const ts = field.toggle_shape, r = ts.triangle_height * 2 / 3 * 1.8; // Drawn 1.8x thicker so it's easy to see
         const pivot = new T.Group();
         pivot.position.copy(P(t.axis === 'x' ? t.x : t.x + Math.sign(t.x), t.axis === 'x' ? t.y + Math.sign(t.y) : t.y, ts.axis_height));
         const spin = new T.Group();
