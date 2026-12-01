@@ -246,7 +246,9 @@
       "name": "cascade",
       "port": 2,
       "inches_per_deg": 0.0082,
-      "max_height": 22,
+      "max_height": 50,
+      "motor_rpm": 1090,
+      "speed_note": "Set on every cascade motor so spinToPosition at 100% velocity reaches the 50 in max in 1.0 s, close to linear for lower heights (25 in ~0.56 s, 10 in ~0.28 s; each move adds a little spin-up and settling). Remove motor_rpm to use the cartridge speed from robot-config.cpp.",
       "estimate_note": "Fitted so the routes' release heights clear what they score on: 525 deg puts a Pin just over a 3.25 in Alliance Goal, 900 clears a Goal holding one Pin, and 1700 clears a Goal with a Pin + Cup + Pin. 400 deg clears the 3.25 in Loader opening."
     },
     "claw": {
@@ -270,6 +272,10 @@
       "reach": 5,
       "max_angle_off_deg": 35,
       "motor_revs_per_flip": 1,
+      "motor_rpm": 305,
+      "touch_unsets_toggle": false,
+      "touch_note": "false: a Toggle the robot touches still counts as the color it shows (this robot's flaps only hit the Toggle once a revolution, they don't rest on it). true: the manual's SC4b, a Toggle a Robot touches counts as yellow.",
+      "speed_note": "Set on both toggle motors so toggle.spinFor(reverse, 2, rev) at 100% velocity takes 0.5 s. Remove motor_rpm to use the cartridge speed from robot-config.cpp.",
       "note": "Each motor revolution in reverse (toggle.spinFor(reverse, 1, rev)) flips the field Toggle to its next face (120 deg); forward flips it back. When the roller lets go, a Toggle left partway between faces settles onto the nearest one. motor_revs_per_flip replaces toggle_deg_per_motor_deg (which still works if motor_revs_per_flip is removed)."
     }
   },

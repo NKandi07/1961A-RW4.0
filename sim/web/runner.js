@@ -33,7 +33,16 @@
       },
       game,
     });
-    const runtime = R().createRuntime(engine, robotCfg, log);
+    // Mechanism speeds (robot-mechanisms.json motor_rpm), on every motor in the mechanism's group
+    const mech = robotCfg.mechanisms || {}, devices = JSON.parse(JSON.stringify(robotCfg.devices));
+    for (const [port, rpm] of [[game.ports.lift, mech.lift && mech.lift.motor_rpm], [game.ports.roller, mech.toggle_roller && mech.toggle_roller.motor_rpm]]) {
+      if (!(rpm > 0) || port < 0) continue;
+      for (const d of Object.values(devices)) {
+        if (d.type === 'motor' && d.port === port) d.rpm = rpm;
+        if (d.type === 'motor_group' && d.members.some(m => devices[m] && devices[m].port === port)) { d.rpm = rpm; for (const m of d.members) if (devices[m]) devices[m].rpm = rpm; }
+      }
+    }
+    const runtime = R().createRuntime(engine, Object.assign({}, robotCfg, { devices }), log);
     engine.belief.x = () => runtime.st.x_pos;
     engine.belief.y = () => runtime.st.y_pos;
     engine.belief.heading = runtime.getInertialHeading;
@@ -65,7 +74,8 @@
       await runtime.rt.wait(1000, runtime.rt.msec);
       engine.stop('auton finished');
     }, 'autonomous');
-    await engine.run(opts.onProgress, opts.shouldStop);
+    const reason = await engine.run(opts.onProgress, opts.shouldStop);
+    if (reason !== 'stopped by you') engine.endPeriod();
     const result = engine.result(route.name);
     result.logs = logs;
     return result;

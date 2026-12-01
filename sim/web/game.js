@@ -48,16 +48,21 @@
       placeTol = c.place_tolerance ?? 1; clawStartsHolding = c.starts_holding_preload ?? true;
       clawType = c.type === 'ratchet' ? 'ratchet' : 'piston';
     }
-    let rollerReach = 3, rollerMaxOff = 35 * PI / 180, rollerRatio = -0.1667;
+    let rollerReach = 3, rollerMaxOff = 35 * PI / 180, rollerRatio = -0.1667, touchUnsetsToggle = false;
     if (hasRoller) {
       const t = mech.toggle_roller;
       ports.roller = (t.port ?? 0) - 1;
       rollerReach = t.reach ?? 3; rollerMaxOff = (t.max_angle_off_deg ?? 35) * PI / 180; rollerRatio = t.motor_revs_per_flip > 0 ? -120 / (360 * t.motor_revs_per_flip) : (t.toggle_deg_per_motor_deg ?? -1 / 3);
+      touchUnsetsToggle = t.touch_unsets_toggle === true;  // SC4b, only if this robot's mechanism rests on the Toggle
     }
 
     // World
     const objs = [], goals = [], toggles = [], loaders = [], quadrants = [];
     let held = -1, heldDz = 0, clawWasOpen = false, lastRollerDeg = 0, liftH = 0;
+    // End of the period: every motor stops, so the cascade falls (its motors no longer hold it up).
+    // Fall speed: from rest, LIFT_FALL_ACCEL in/s^2 up to LIFT_FALL_MAX in/s (estimates; friction slows it).
+    const LIFT_FALL_ACCEL = 150, LIFT_FALL_MAX = 60;
+    let periodOver = false, liftFallV = 0, lastStepMs = 0;
     let robotX = 0, robotY = 0, robotH = 0, now = 0, crossedLine = false;
     const lastTouch = {};
 
@@ -244,7 +249,7 @@
       if (!q) return 'yellow';
       const t = toggles.find(x => x.id === q.toggle);
       if (!t) return 'yellow';
-      if (t.touched) return 'yellow';
+      if (t.touched && touchUnsetsToggle) return 'yellow';
       const nearest = Math.round(t.angle / 120);
       if (Math.abs(t.angle - nearest * 120) > toggleSetTol) return 'yellow';
       const idx = ((nearest % 3) + 3) % 3;
@@ -272,6 +277,15 @@
     function robotTouchingPerimeter() {
       return robotPolys(robotX, robotY, robotH).some(p => p.some(q => Math.abs(q[0]) > half - 0.15 || Math.abs(q[1]) > half - 0.15));
     }
+    // Why a Goal's yellow halves earn nothing, for its score line ('' when they count)
+    function yellowWhy(g, halves, mid, qcolor, toggle, skills, endOfMatch, inMidfield) {
+      if (!halves.includes('yellow')) return '';
+      if (mid) return endOfMatch && inMidfield ? '' : ' (yellow here counts only with your robot in the Midfield at the end)';
+      if (skills ? toggle === qcolor : toggle !== 'yellow') return '';
+      const q = quadrants.find(x => x.id === g.quadrant), t = q && toggles.find(x => x.id === q.toggle);
+      if (t && t.touched && touchUnsetsToggle) return ` (${g.quadrant} Toggle: a robot is touching it, so it isn't set to a color, SC4b)`;
+      return toggle === 'yellow' ? ` (${g.quadrant} Toggle isn't set)` : ` (${g.quadrant} Toggle is ${toggle})`;
+    }
     function computeScore(endOfMatch) {
       const s = { red: 0, blue: 0, skills: 0, midfield: robotInMidfield(), perimeter: robotTouchingPerimeter(), awpHalves: 0, awpGoals: 0, lines: [] };
       const skills = cfg.mode === 'skills';
@@ -298,7 +312,7 @@
         }
         if (!skills && (mid || qcolor === cfg.alliance)) { s.awpHalves += ours; if (ours >= points.awp_per_goal) s.awpGoals++; }
         s.red += gr; s.blue += gb; s.skills += gs;
-        s.lines.push(skills ? `Goal ${g.id}: ${halves.join(', ')} -> ${gs} pts` : `Goal ${g.id}: ${halves.join(', ')} -> red ${gr}, blue ${gb}`);
+        s.lines.push((skills ? `Goal ${g.id}: ${halves.join(', ')} -> ${gs} pts` : `Goal ${g.id}: ${halves.join(', ')} -> red ${gr}, blue ${gb}`) + yellowWhy(g, halves, mid, qcolor, toggle, skills, endOfMatch, s.midfield));
       }
       if (skills && endOfMatch && s.midfield) s.skills += points.midfield;
       return s;
@@ -505,7 +519,7 @@
     // ---- Build the field ----
     for (const q of field.quadrants) quadrants.push({ id: q.id, color: q.color, toggle: q.toggle });
     for (const g of field.goals) goals.push({ id: g.id, type: g.type, color: g.color, quadrant: g.quadrant, x: g.x, y: g.y, h: field.goal_types[g.type].height, first: -1 });
-    for (const t of field.toggles) toggles.push({ id: t.id, quadrant: t.quadrant, axis: t.axis || 'x', x: t.x, y: t.y, faces: t.faces.slice(), angle: 0, recordedAngle: 1e9, touched: false, lastColor: 'yellow' });
+    for (const t of field.toggles) toggles.push({ id: t.id, quadrant: t.quadrant, axis: t.axis || 'x', x: t.x, y: t.y, faces: t.faces.slice(), angle: 0, recordedAngle: 1e9, touched: false, recordedTouched: false, lastColor: 'yellow' });
     for (const l of field.loaders) loaders.push({ id: l.id, alliance: l.alliance, x: l.x, y: l.y, queue: [], next: 0, current: -1, dropAt: -1 });
     const layout = field.layout;
     for (const s of layout.stacks) if (usedInMode(s)) makeStack(s.items, s.x, s.y, FLOOR);
@@ -549,7 +563,10 @@
       driveTravelScale: (mech.drive && +mech.drive.travel_scale > 0) ? +mech.drive.travel_scale : 1,
       liftHeight: () => liftH,
       clawClosed: () => !clawWasOpen,
+      // The period is over: motors off, the cascade falls
+      endPeriod() { if (periodOver) return; periodOver = true; liftFallV = 0; if (hasLift && liftH > 0.05) event('Period over: motors off, so the cascade drops'); },
       clawType: () => clawType,
+      touchUnsetsToggle: () => touchUnsetsToggle,
       matchLoadsLeft: kind => (kind === 0 ? loadsRed : kind === 1 ? loadsBlue : loadsCups),
 
       start(x, y, h) {
@@ -601,9 +618,14 @@
       },
 
       step(nowMs, x, y, h, input) {
+        const dt = lastStepMs ? Math.max(0, (nowMs - lastStepMs) / 1000) : 0;
+        lastStepMs = nowMs;
         now = nowMs; robotX = x; robotY = y; robotH = h;
-        liftH = hasLift ? Math.max(0, Math.min(liftMax, input.liftMotorDeg * liftInPerDeg)) : 0;
-        if (hasClaw) {
+        if (periodOver) {
+          liftFallV = Math.min(LIFT_FALL_MAX, liftFallV + LIFT_FALL_ACCEL * dt);
+          liftH = Math.max(0, liftH - liftFallV * dt);
+        } else liftH = hasLift ? Math.max(0, Math.min(liftMax, input.liftMotorDeg * liftInPerDeg)) : 0;
+        if (hasClaw && !periodOver) {
           if (input.clawOpen && !clawWasOpen && held >= 0) release();
           // Piston claw: grabs only at the moment it closes. Ratchet claw: while closed and empty, its
           // rollers take whatever comes into reach, even while driving, and center it like a grab
@@ -614,9 +636,12 @@
           const c = clawPoint(), o = objs[held], prevZ = o.z;
           o.x = c[0]; o.y = c[1]; o.z = Math.max(0, liftH + heldDz);
           const floorZ = heldSupport(o);
-          if (prevZ >= floorZ - 0.05 && o.z < floorZ) o.z = floorZ;
+          const restingOn = prevZ >= floorZ - 0.05 && o.z < floorZ;
+          if (restingOn) o.z = floorZ;
           if (o.lying) o.angle = robotH + PI / 2;
           layoutAbove(held);
+          // The falling cascade set it down on a Goal or stack: it's placed there (and scored if it nests)
+          if (periodOver && restingOn && floorZ > 0.05) release();
         }
         const polys = robotPolys(x, y, h);
         for (let i = 0; i < objs.length; i++) {
@@ -718,10 +743,11 @@
           frames.push([index, o.id, +fmt2(o.x), +fmt2(o.y), +fmt2(o.z), +fmt2(o.angle * 180 / PI), o.lying ? 1 : 0, o.state]);
           o.rx = o.x; o.ry = o.y; o.rz = o.z; o.ra = o.angle; o.rstate = o.state; o.rlying = o.lying; o.dirty = false;
         }
+        // [sample, Toggle, angle, touched]: a Toggle a Robot touches isn't set to any color (SC4b)
         toggles.forEach((tg, i) => {
-          if (Math.abs(tg.angle - tg.recordedAngle) < 0.5) return;
-          toggleFrames.push([index, i, +fmt2(tg.angle)]);
-          tg.recordedAngle = tg.angle;
+          if (Math.abs(tg.angle - tg.recordedAngle) < 0.5 && tg.touched === tg.recordedTouched) return;
+          toggleFrames.push([index, i, +fmt2(tg.angle), tg.touched ? 1 : 0]);
+          tg.recordedAngle = tg.angle; tg.recordedTouched = tg.touched;
         });
         if (index - lastScoreSample >= 25) {
           lastScoreSample = index;

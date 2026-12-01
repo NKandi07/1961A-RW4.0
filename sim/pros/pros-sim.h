@@ -279,6 +279,7 @@ class MotorGroup {
       rwsim::motorRegister(sims_.back(), rwsim::pros_motor::freeRpm(gearset));
     }
     units_.assign(ports_.size(), encoder_units == MotorUnits::invalid ? MotorUnits::degrees : encoder_units);
+    rwsim::motorGroupRegister(sims_);
     brakes_.assign(ports_.size(), MotorBrake::coast);
   }
   double fromUnits(size_t i, double value) const { return rwsim::pros_motor::fromUnits(sims_[i], value, units_[i]); }

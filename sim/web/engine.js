@@ -25,6 +25,17 @@
     side.ground += clamp(side.wheel - side.ground, -grip, grip);
   }
 
+  // How much of the forward motion the drive asked for the robot really made this step (1 = all of
+  // it; less when a wall or Field Element stops it). The robot keeps pushing as before, but the drive
+  // encoders count only real forward travel, like a real drive that stalls against something instead
+  // of its wheels spinning in place. Same as sim-engine.cpp's forwardMadeRatio().
+  function forwardMadeRatio(dx, dy, heading, wantedFwd) {
+    if (Math.abs(wantedFwd) < 1e-9) return 1;
+    const madeFwd = dx * Math.sin(heading) + dy * Math.cos(heading);
+    if (Math.abs(madeFwd - wantedFwd) < 1e-6) return 1;
+    return Math.max(0, Math.min(1, madeFwd / wantedFwd));
+  }
+
   // Seeded random numbers (the native sim uses std::mt19937; same idea, different sequence)
   function makeRng(seed) {
     let a = seed >>> 0 || 1;
@@ -171,8 +182,10 @@
       let nx = trueX + dx, ny = trueY + dy;
       if (game) [nx, ny] = game.resolveRobot(nx, ny, trueH + dHeading);
       else { const lim = world.field_half - robot.size / 2; nx = clamp(nx, -lim, lim); ny = clamp(ny, -lim, lim); }
+      const wantedFwd = v * dt;
       dx = nx - trueX; dy = ny - trueY;
       trueX = nx; trueY = ny; trueH += dHeading; turnRate = w;
+      const made = forwardMadeRatio(dx, dy, avg, wantedFwd);
       if (game) {
         const p = game.ports;
         game.step(now, trueX, trueY, trueH, {
@@ -181,11 +194,13 @@
           clawOpen: p.claw >= 0 ? (digital.get(p.claw) || false) === p.clawOpenWhen : false,
         });
       }
-      // Drive encoders measure the wheels
+      // Drive encoders measure the wheels; against an obstacle, only the forward travel really made
+      const mid = (sides[0].wheel + sides[1].wheel) / 2, half = (sides[0].wheel - sides[1].wheel) / 2;
       for (let s = 0; s < 2; s++) {
+        const enc = made === 1 ? sides[s].wheel : mid * made + (s === 0 ? half : -half);
         for (const p of (s === 0 ? robot.left_ports : robot.right_ports)) {
           const m = motorAt(p);
-          m.rpm = sides[s].wheel / robot.inches_per_motor_rev * 60;
+          m.rpm = enc / robot.inches_per_motor_rev * 60;
           m.raw_deg += m.rpm * 6 * dt;
         }
       }
@@ -349,6 +364,23 @@
       setLineSource(fn) { lineSource = fn; },
       startRecording() { recordStart = now; nextRecord = now; recording = true; recordSample(); nextRecord += 10; },
       stop(reason) { throw new StopRun(reason); },
+      // After the routine: every motor stops and the cascade falls, recorded so the replay shows it.
+      // Runs until the cascade is down and things settle (at most 1.5 s). Same as sim-engine.cpp's endPeriod().
+      endPeriod() {
+        if (!game || !recording) return;
+        for (const m of motors.values()) { m.mode = 0; m.stop_mode = 0; m.command = 0; }
+        game.endPeriod();
+        if (game.liftHeight() <= 0.001) return;  // Already down: nothing falls, no extra time
+        let settled = 0;
+        for (let ms = 0; ms < 1500; ms++) {
+          physicsStep(0.001);
+          now += 1;
+          if (now >= nextRecord) { recordSample(); nextRecord += 10; }
+          settled = game.liftHeight() <= 0.001 ? settled + 1 : 0;
+          if (settled >= 50) break;
+        }
+        recordSample();
+      },
       result(name) {
         let maxError = 0, maxErrorT = 0;
         for (const s of samples) { const e = Math.hypot(s[4] - s[1], s[5] - s[2]); if (e > maxError) { maxError = e; maxErrorT = s[0]; } }

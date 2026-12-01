@@ -238,7 +238,7 @@ namespace vex {
    public:
     motor_group() {}
     template <class... Motors>
-    motor_group(motor& first, Motors&... rest) { add(first); (add(rest), ...); }
+    motor_group(motor& first, Motors&... rest) { add(first); (add(rest), ...); rwsim::motorGroupRegister(ports); }
     const std::vector<int32_t>& simPorts() const { return ports; }
     int32_t count() const { return (int32_t)ports.size(); }
 

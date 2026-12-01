@@ -41,7 +41,11 @@
       return out;
     }
     const toggleAngle = (i, sample) => { const f = toggleTrack[i] && lastAt(toggleTrack[i], sample); return f ? f[2] : 0; };
+    const touchUnsets = () => !!(mech && mech.toggle_roller && mech.toggle_roller.touch_unsets_toggle === true);
+    const toggleTouched = (i, sample) => { const f = toggleTrack[i] && lastAt(toggleTrack[i], sample); return !!(f && f[3]); };
+    // The color it counts as: a Toggle a Robot touches isn't set to any color (SC4b), so yellow
     function toggleColor(i, sample) {
+      if (toggleTouched(i, sample) && touchUnsets()) return 'yellow';
       const a = toggleAngle(i, sample), n = Math.round(a / 120);
       if (Math.abs(a - n * 120) > (field.toggle_shape.set_tolerance_deg || 12)) return 'yellow';
       return field.toggles[i].faces[((n % 3) + 3) % 3];
@@ -104,10 +108,11 @@
       ctx.strokeStyle = css('--wall'); ctx.lineWidth = 3;
       const [x0, y0] = px(-H, H);
       ctx.strokeRect(x0, y0, 2 * H * scale, 2 * H * scale);
-      field.toggles.forEach((t, i) => drawToggleBar(t, colorVar(SIM ? toggleColor(i, sample) : 'yellow')));
+      field.toggles.forEach((t, i) => drawToggleBar(t, colorVar(SIM ? toggleColor(i, sample) : 'yellow'), SIM && touchUnsets() && toggleTouched(i, sample)));
     }
     // Toggle as a wide bar along its wall (drawn bigger than life so its color is easy to read)
-    function drawToggleBar(t, color) {
+    // touched: a Robot is touching it, so it counts as yellow whatever face shows (SC4b): dashed stripes
+    function drawToggleBar(t, color, touched) {
       const L = field.toggle_shape.length / 2, inset = 1.6, sx = Math.sign(t.x), sy = Math.sign(t.y);
       const pts = t.axis === 'x' ? [[t.x - L, t.y - sy * inset], [t.x + L, t.y - sy * inset]]
                                  : [[t.x - sx * inset, t.y - L], [t.x - sx * inset, t.y + L]];
@@ -115,6 +120,7 @@
       ctx.save(); ctx.lineCap = 'round';
       line(pts, css('--wall'), w + 3);
       line(pts, color, w);
+      if (touched) { ctx.lineCap = 'butt'; line(pts, css('--wall'), w * 0.45, [5, 5]); }
       ctx.restore();
     }
     // Little bubble next to each Goal: how many Pin halves of each color show on it
@@ -407,7 +413,8 @@
         });
         if (t.axis === 'y') pivot.rotation.y = Math.PI / 2;
         const inward = t.axis === 'x' ? -Math.sign(t.y) : -Math.sign(t.x);
-        pivot.userData = { spin, base: inward * (t.axis === 'x' ? 1 : -1) * Math.PI / 4 };
+        // The counted face points up and into the field, where it's seen from inside (base rotation about the wall)
+      pivot.userData = { spin, base: -inward * (t.axis === 'x' ? 1 : -1) * Math.PI / 4 };
         scene.add(pivot);
         return pivot;
       });
@@ -507,10 +514,10 @@
     function draw() { if (!mode3d) draw2d(); }
 
     canvas.addEventListener('click', e => {
-      if (!onPick) return;
       const rect = canvas.getBoundingClientRect();
       const [x, y] = unpx(e.clientX - rect.left, e.clientY - rect.top);
-      onPick(Math.round(x * 10) / 10, Math.round(y * 10) / 10);
+      if (onPick) { onPick(Math.round(x * 10) / 10, Math.round(y * 10) / 10); return; }
+      if (opts.onClickField && Math.abs(x) <= half() && Math.abs(y) <= half()) opts.onClickField(x, y);
     });
 
     return {
@@ -525,6 +532,11 @@
       get data() { return SIM; },
       setPicking(fn) { onPick = fn; canvas.style.cursor = fn ? 'crosshair' : ''; },
       setGrid(on) { gridOn = on; draw(); },
+      // The code frame in use at the moment shown (null before a run without a start pose)
+      frame: () => codeFrame(),
+      fieldToCode: (x, y) => { const f = codeFrame(); return f ? fieldToCode(f, x, y) : null; },
+      // Where a field point is on the canvas, in CSS pixels from its top-left
+      toCanvas: (x, y) => px(x, y),
       // Field and code coordinates under a point on the canvas (code ones null without a frame)
       coordsAt(clientX, clientY) {
         const rect = canvas.getBoundingClientRect();
@@ -533,7 +545,7 @@
         const f = codeFrame();
         return { field: [x, y], code: f ? fieldToCode(f, x, y) : null };
       },
-      toggleColor, objectsAt,
+      toggleColor, toggleTouched, objectsAt,
       async setView(want3d) {
         if (want3d && !three) {
           try { build3d(); } catch (e) { console.error(e); return false; }

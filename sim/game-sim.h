@@ -49,6 +49,11 @@ double robotWidth();
 double driveInchesPerRev();
 // Real inches driven per inch the code commands (sim/robot-mechanisms.json drive.travel_scale, default 1)
 double driveTravelScale();
+// Mechanism motor speeds from robot-mechanisms.json (motor_rpm), or 0 for the cartridge's own
+double liftMotorRpm();
+// The period is over: motors off, the cascade falls (what it sets down on a Goal or stack is placed)
+void endPeriod();
+double rollerMotorRpm();
 
 // Puts the robot at its start (and its Preload in the claw)
 void start(double x, double y, double heading_rad);

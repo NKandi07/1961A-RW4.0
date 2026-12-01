@@ -178,6 +178,8 @@
     const d = state.draft;
     if (!d) return;
     viewer.setPreview({ x: +$('startX').value, y: +$('startY').value, heading: +$('startH').value, mode: $('routeMode').value });
+    if (state.pin) placePin();
+    if (!state.lastRun) updatePosePanel(0);
   }
 
   // Autosave: one write at a time, a moment after typing stops
@@ -278,9 +280,29 @@
   // ---------------------------------------------------------------------------
   // Savefiles: one route as a .json file to download and open again later
   // ---------------------------------------------------------------------------
-  function savefileText(d) {
-    const route = { name: d.name, entry: d.entry, code: d.code, mode: d.mode, alliance: d.alliance, start: d.start, history: d.history || [], saves: d.saves || [] };
+  function savefileText(d, routeOnly) {
+    const route = { name: d.name, entry: d.entry, code: d.code, mode: d.mode, alliance: d.alliance, start: d.start };
+    if (!routeOnly) { route.history = d.history || []; route.saves = d.saves || []; }
     return JSON.stringify({ routeLab: 1, savedAt: new Date().toISOString(), route }, null, 2) + '\n';
+  }
+  // Copy savefile: just the route (code, start function, mode, alliance, start pose) as text to paste
+  // anywhere (a Google Doc, Keep, a Drive file). Works where downloads are blocked, like many
+  // school Chromebooks; Paste savefile brings it back.
+  async function copySavefile() {
+    if (!state.draft) return;
+    readForm();
+    const text = savefileText(state.draft, true);
+    try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into a Google Doc or Drive file; Paste savefile brings it back.'); }
+    catch (e) { showFallback(text, 'Copy this text (Ctrl+A, Ctrl+C) and paste it into a Google Doc or Drive file. Paste savefile brings it back.'); }
+  }
+  async function openPasted() {
+    let text = $('pasteText').value.trim();
+    if (!text) { toast('Paste a savefile first'); return; }
+    // Google Docs and Keep turn straight quotes into curly ones; JSON needs straight ones
+    if (text[0] === '{') {
+      try { JSON.parse(text); } catch (e) { text = text.replace(/[\u201c\u201d\u201e\u201f\u2033]/g, '"').replace(/[\u2018\u2019\u201a\u201b\u2032]/g, "'").replace(/\u00a0/g, ' '); }
+    }
+    if (await openText(text, 'Pasted route')) { $('pastePanel').hidden = true; $('pasteText').value = ''; }
   }
   function showFallback(text, note) {
     const ta = $('copyFallback'), n = $('copyFallbackNote');
@@ -296,7 +318,7 @@
     if (state.downloads) {
       try {
         await state.downloads.save({ filename, data: text });
-        toast('Saved ' + filename);
+        toast('Saved ' + filename + ' to your downloads. If nothing appeared (school devices often block downloads), use Copy savefile instead.');
         return;
       } catch (e) {
         if (e && e.code === 'declined') return;
@@ -337,9 +359,11 @@
   async function openFile(file) {
     if (!file) return;
     if (file.size > 2 * 1024 * 1024) { toast('That file is too big to be a Route Lab savefile'); return; }
-    const text = await file.text();
-    const route = parseSavefile(text, file.name);
-    if (!route) { toast('That file isn\'t a Route Lab savefile or route code'); return; }
+    await openText(await file.text(), file.name);
+  }
+  async function openText(text, sourceName) {
+    const route = parseSavefile(text, sourceName);
+    if (!route) { toast('That isn\'t a Route Lab savefile or route code'); return false; }
     if (!route.entry || !window.RWTranslate.splitFunctions(route.code).some(f => f.name === route.entry)) {
       const funcs = window.RWTranslate.splitFunctions(route.code);
       route.entry = funcs.length ? funcs[funcs.length - 1].name : '';
@@ -349,9 +373,10 @@
       pendingImport = { route, existing };
       $('importName').textContent = existing.name;
       $('importConfirm').hidden = false;
-      return;
+      return true;
     }
     await addImported(route, false);
+    return true;
   }
   async function addImported(route, replaceId) {
     $('importConfirm').hidden = true;
@@ -462,9 +487,31 @@
   function setRunUi(running) {
     $('runBtn').disabled = running;
     $('runBtn').textContent = running ? 'Running…' : 'Run';
-    $('stopBtn').textContent = 'Stop';
+    updateStopBtn();
+  }
+  // Stop turns into Reset field once a run's replay has reached its end (time is up)
+  const atRunEnd = () => !state.running && !state.playing && state.lastRun && +$('time').value >= state.lastRun.samples.length - 1;
+  function updateStopBtn() {
+    const reset = atRunEnd();
+    const b = $('stopBtn');
+    if (b.textContent === 'Stopping…' && state.running) return;
+    b.textContent = reset ? 'Reset field' : 'Stop';
+    b.classList.toggle('reset', reset);
+    b.title = reset ? 'Put every Scoring Object and Toggle back where they start (the run stays as Show last run)' : 'Stop the run or the replay (Esc)';
+  }
+  // Clears the run: the field goes back to its starting layout, and the run becomes the "last run" ghost
+  function resetField() {
+    state.prevRun = state.lastRun;
+    state.lastRun = null;
+    viewer.clearRun();
+    viewer.setGhost($('ghostToggle').checked ? state.prevRun : null);
+    setPlayback(null);
+    $('liveScore').replaceChildren();
+    previewStart();
+    updateStopBtn();
   }
   function stop() {
+    if (atRunEnd()) { resetField(); return; }
     pause();
     const token = state.runToken;
     if (!state.running || !token) return;
@@ -499,13 +546,14 @@
         shouldStop: () => token.stop || token.dropped,
       });
       if (token.dropped) return;
-      state.prevRun = state.lastRun;
+      state.prevRun = state.lastRun || state.prevRun;
       state.lastRun = result;
       viewer.setData(result, $('ghostToggle').checked ? state.prevRun : null);
       setPlayback(result);
       renderResults(result);
       const score = d.mode === 'skills' ? fmt(result.game.score.skills, 0) + ' pts' : fmt(result.game.score.red, 0) + '–' + fmt(result.game.score.blue, 0);
-      consoleLine(`Finished after ${fmt(result.samples[result.samples.length - 1][0], 2)} s (${result.reason}). Score ${score}.`, 'ok');
+      const endT = result.samples[result.samples.length - 1][0], lim = result.limit || Infinity;
+      consoleLine(`Finished after ${fmt(Math.min(endT, lim), 2)} s (${result.reason})${endT > lim + 0.001 ? `, then the cascade dropped for ${fmt(endT - lim, 2)} s after the buzzer` : ''}. Score ${score}.`, 'ok');
       if (!state.readOnly) { d.lastScore = score; state.dirty = true; saveNow(); }
       play(true);
     } catch (e) {
@@ -541,14 +589,63 @@
     state.simTime = 0; state.playing = false; $('playBtn').textContent = 'Play';
     showIndex(0);
   }
+  // ---- Pose panel (beside the field) and the pinned-spot bubble ----
+  const angle360 = a => ((a % 360) + 360) % 360;
+  function updatePosePanel(i) {
+    const r = state.lastRun, set = (id, v) => { $(id).textContent = v; };
+    if (!r) {
+      // Before a run the code's (0, 0) is the start pose, facing heading 0
+      for (const id of ['pbX', 'pbY', 'pbBX', 'pbBY']) set(id, fmt(0, 1));
+      set('pbH', fmt(0, 1) + '°'); set('pbBH', fmt(0, 1) + '°'); set('pbOff', '–');
+      return;
+    }
+    const s = r.samples[i], f = viewer.frame();
+    if (f) {
+      const c = viewer.fieldToCode(s[1], s[2]);
+      set('pbX', fmt(c[0], 1)); set('pbY', fmt(c[1], 1)); set('pbH', fmt(angle360(s[3] - f.t * 180 / Math.PI), 1) + '°');
+    }
+    set('pbBX', fmt(s[15], 1)); set('pbBY', fmt(s[16], 1)); set('pbBH', fmt(angle360(s[17]), 1) + '°');
+    const dh = ((s[6] - s[3]) % 360 + 540) % 360 - 180;
+    set('pbOff', fmt(Math.hypot(s[4] - s[1], s[5] - s[2]), 1) + '″ ' + fmt(Math.abs(dh), 1) + '°');
+  }
+  // Pins the bubble on a field spot (null removes it). Its code coordinates follow the frame of the
+  // moment shown, so they change if a setPose re-anchors odometry during the replay.
+  function pinAt(spot) {
+    state.pin = spot;
+    $('pinBubble').hidden = !spot; $('pinDot').hidden = !spot;
+    if (spot) placePin();
+  }
+  function placePin() {
+    const p = state.pin;
+    if (!p || !viewer) return;
+    const c = viewer.fieldToCode(p.x, p.y);
+    $('pinCode').textContent = c ? `x ${fmt(c[0], 1)}, y ${fmt(c[1], 1)}` : `x ${fmt(p.x, 1)}, y ${fmt(p.y, 1)}`;
+    $('pinCode').dataset.copy = c ? `${fmt(c[0], 1)}, ${fmt(c[1], 1)}` : `${fmt(p.x, 1)}, ${fmt(p.y, 1)}`;
+    $('pinField').textContent = c ? `field ${fmt(p.x, 1)}, ${fmt(p.y, 1)}` : 'field coordinates';
+    const [cx, cy] = viewer.toCanvas(p.x, p.y), b = $('pinBubble'), box = $('field');
+    $('pinDot').style.left = cx + 'px'; $('pinDot').style.top = cy + 'px';
+    b.classList.toggle('below', cy < 64);
+    const halfW = (b.offsetWidth || 180) / 2;
+    b.style.left = Math.max(halfW + 2, Math.min(box.clientWidth - halfW - 2, cx)) + 'px';
+    b.style.top = cy + 'px';
+  }
+  // Time in the run; past the 15 / 60 s limit it's the cascade dropping after the buzzer
+  function clockText(t, r) {
+    const lim = r.limit || Infinity, end = r.samples[r.samples.length - 1][0];
+    if (t > lim + 0.001) return `${fmt(lim, 2)} s + ${fmt(t - lim, 2)} s after the buzzer`;
+    return fmt(t, 2) + ' / ' + fmt(Math.min(end, lim), 2) + ' s' + (end > lim + 0.001 ? ' +' : '');
+  }
   function showIndex(i) {
     const r = state.lastRun;
-    if (!r) { $('clock').textContent = '0.00 s'; $('liveScore').replaceChildren(); setLine(0); return; }
+    if (!r) { $('clock').textContent = '0.00 s'; $('liveScore').replaceChildren(); setLine(0); updatePosePanel(0); if (state.pin) placePin(); return; }
     viewer.setIndex(i);
     $('time').value = i;
+    updateStopBtn();
+    updatePosePanel(i);
+    if (state.pin) placePin();
     setLine(r.lines ? r.lines[i] : 0);
     const s = r.samples[i];
-    $('clock').textContent = fmt(s[0], 2) + ' / ' + fmt(r.samples[r.samples.length - 1][0], 2) + ' s';
+    $('clock').textContent = clockText(s[0], r);
     const live = $('liveScore');
     live.replaceChildren();
     const g = r.game;
@@ -576,9 +673,10 @@
     if (+$('time').value >= r.samples.length - 1) state.simTime = 0;
     state.playing = true; state.lastTs = 0;
     $('playBtn').textContent = 'Pause';
+    updateStopBtn();
     requestAnimationFrame(tick);
   }
-  function pause() { state.playing = false; $('playBtn').textContent = 'Play'; }
+  function pause() { state.playing = false; $('playBtn').textContent = 'Play'; updateStopBtn(); }
   function tick(ts) {
     if (!state.playing || !state.lastRun) return;
     const S = state.lastRun.samples;
@@ -732,9 +830,18 @@
     $('gridToggle').addEventListener('change', () => viewer.setGrid($('gridToggle').checked));
     $('field').addEventListener('mousemove', e => {
       const c = viewer.coordsAt(e.clientX, e.clientY);
-      $('viewHint').textContent = !c ? '' : c.code ? `code x ${fmt(c.code[0], 1)}, y ${fmt(c.code[1], 1)}  ·  field ${fmt(c.field[0], 1)}, ${fmt(c.field[1], 1)}` : `field ${fmt(c.field[0], 1)}, ${fmt(c.field[1], 1)}`;
+      $('pbCX').textContent = c && c.code ? fmt(c.code[0], 1) : '–';
+      $('pbCY').textContent = c && c.code ? fmt(c.code[1], 1) : '–';
+      $('pbCF').textContent = c ? fmt(c.field[0], 1) + ', ' + fmt(c.field[1], 1) : '–';
     });
-    $('field').addEventListener('mouseleave', () => { $('viewHint').textContent = ''; });
+    $('field').addEventListener('mouseleave', () => { for (const id of ['pbCX', 'pbCY', 'pbCF']) $(id).textContent = '–'; });
+    $('pinClose').addEventListener('click', () => pinAt(null));
+    $('pinCopy').addEventListener('click', async () => {
+      const t = $('pinCode').dataset.copy || '';
+      try { await navigator.clipboard.writeText(t); toast('Copied ' + t); } catch (e) { showFallback(t, 'Copy these coordinates:'); }
+    });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && state.pin && !state.running && !state.playing) pinAt(null); });
+    window.addEventListener('resize', () => placePin());
     $('ghostToggle').addEventListener('change', () => viewer.setGhost($('ghostToggle').checked ? state.prevRun : null));
     for (const id of ['routeName', 'routeMode', 'routeAlliance', 'startX', 'startY', 'startH', 'routeEntry']) {
       $(id).addEventListener('input', () => { changed(); previewStart(); });
@@ -776,6 +883,10 @@
     });
     $('downloadBtn').addEventListener('click', downloadRoute);
     $('openFileBtn').addEventListener('click', () => $('fileInput').click());
+    $('copySaveBtn').addEventListener('click', copySavefile);
+    $('pasteSaveBtn').addEventListener('click', () => { $('pastePanel').hidden = !$('pastePanel').hidden; if (!$('pastePanel').hidden) $('pasteText').focus(); });
+    $('pasteOpen').addEventListener('click', openPasted);
+    $('pasteCancel').addEventListener('click', () => { $('pastePanel').hidden = true; });
     $('fileInput').addEventListener('change', () => { const f = $('fileInput').files[0]; $('fileInput').value = ''; openFile(f); });
     $('importReplace').addEventListener('click', () => { if (pendingImport) addImported(pendingImport.route, pendingImport.existing.id); pendingImport = null; });
     $('importBoth').addEventListener('click', () => { if (pendingImport) addImported(pendingImport.route, false); pendingImport = null; });
@@ -870,6 +981,9 @@
     $('view3d').setAttribute('aria-pressed', String(on));
     $('viewHint').textContent = on ? 'Drag to orbit, scroll to zoom' : (state.picking ? '' : '');
     local('view', on ? '3d' : '2d');
+    // The pinned spot and its bubble belong to the top view
+    $('pinBubble').hidden = $('pinDot').hidden = on || !state.pin;
+    if (!on && state.pin) placePin();
     if (state.lastRun) showIndex(+$('time').value);
   }
 
@@ -882,7 +996,7 @@
       $('bootError').textContent = 'Route Lab couldn\'t load its robot and field data (' + e.message + '). Reload the page.';
       return;
     }
-    viewer = window.RWViewer.create({ canvas: $('field'), host3d: $('view3dHost'), field: state.field, mechanisms: state.robot.mechanisms });
+    viewer = window.RWViewer.create({ canvas: $('field'), host3d: $('view3dHost'), field: state.field, mechanisms: state.robot.mechanisms, onClickField: (x, y) => pinAt({ x, y }) });
     viewer.resize();
     // Autocomplete and parameter hints in the code editor (registered before bind() so it sees keys first)
     window.RWHighlight.create({ textarea: $('code'), host: document.querySelector('.editor'), robot: () => state.robot, shared: () => state.shared });

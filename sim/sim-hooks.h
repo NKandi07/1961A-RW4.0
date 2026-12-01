@@ -1,6 +1,7 @@
 // The simulator engine's hooks (implemented in sim/sim-engine.cpp). The stand-in VEX and PROS APIs
 // (sim/vex/v5_vcs.h, sim/pros/pros-sim.h) talk to the simulated robot through these.
 #pragma once
+#include <vector>
 #include <cstdint>
 #include <functional>
 
@@ -14,6 +15,10 @@ namespace rwsim {
 
   // Motors: one state per port, so two motor objects on the same port share it
   void motorRegister(int32_t port, double free_rpm);
+  // Motor groups report their ports, so a mechanism's speed (robot-mechanisms.json motor_rpm) can
+  // be set on every motor in its group
+  void motorGroupRegister(const std::vector<int32_t>& ports);
+  void setMechanismRpm(int32_t port, double free_rpm);
   void motorVoltage(int32_t port, double volts);
   void motorPercent(int32_t port, double percent);
   void motorStop(int32_t port, int brake_mode);

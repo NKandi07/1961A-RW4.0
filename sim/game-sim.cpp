@@ -57,7 +57,7 @@ struct Toggle {
   std::string id, quadrant, axis;
   double x = 0, y = 0, angle = 0, recorded_angle = 1e9;
   std::vector<std::string> faces;
-  bool touched = false;
+  bool touched = false, recorded_touched = false;
   std::string last_color = "yellow";
 };
 // A Loader tube: Match Loads dropped in from the top (SG11b) wait in order, and the lowest one sits
@@ -98,6 +98,8 @@ MechPorts ports;
 double lift_in_per_deg = 0.0082, lift_max = 22;
 double claw_x = 0, claw_y = -6.9, claw_reach = 1.8, claw_grip = 2.0, place_tol = 1.0;
 bool claw_starts_holding = true;
+bool touch_unsets_toggle = false;  // SC4b only if the robot's mechanism rests on the Toggle (robot-mechanisms.json)
+double lift_motor_rpm = 0, roller_motor_rpm = 0;  // 0 = the motors' own cartridge speed
 bool claw_ratchet = false;  // Ratchet claw: grabs whatever comes into reach while closed (see robot-mechanisms.json)
 double roller_reach = 3.0, roller_max_off = 35 * PI / 180, roller_ratio = -0.1667;
 bool has_lift = false, has_claw = false, has_roller = false;
@@ -113,6 +115,11 @@ double held_dz = 0;
 bool claw_was_open = false;
 double last_roller_deg = 0;
 double lift_h = 0;
+// End of the period: every motor stops, so the cascade falls (its motors no longer hold it up).
+// Fall speed: from rest, LIFT_FALL_ACCEL in/s^2 up to LIFT_FALL_MAX in/s (estimates; friction slows it).
+const double LIFT_FALL_ACCEL = 150, LIFT_FALL_MAX = 60;
+bool period_over = false;
+double lift_fall_v = 0, last_step_ms = 0;
 double robot_x = 0, robot_y = 0, robot_h = 0;
 double now = 0;
 bool crossed_line = false;
@@ -379,7 +386,7 @@ std::string toggleColor(const std::string& quadrant_id) {
     if (q.id != quadrant_id) continue;
     for (const Toggle& t : toggles) {
       if (t.id != q.toggle) continue;
-      if (t.touched) return "yellow";
+      if (t.touched && touch_unsets_toggle) return "yellow";
       double steps = t.angle / 120.0;
       double nearest = std::round(steps);
       if (std::fabs(t.angle - nearest * 120.0) > toggle_set_tol) return "yellow";
@@ -436,6 +443,20 @@ struct Score {
 
 // end_of_match: Skills ends at 60 s and counts the Midfield. A match run is only the Autonomous
 // Period, whose score leaves out everything that depends on the Midfield at the end (SC7a)
+// Why a Goal's yellow halves earn nothing, for its score line ("" when they count)
+std::string yellowWhy(const Goal& g, const std::vector<std::string>& halves, bool mid, const std::string& qcolor,
+                      const std::string& toggle, bool skills, bool end_of_match, bool in_midfield) {
+  if (std::find(halves.begin(), halves.end(), "yellow") == halves.end()) return "";
+  if (mid) return end_of_match && in_midfield ? "" : " (yellow here counts only with your robot in the Midfield at the end)";
+  if (skills ? toggle == qcolor : toggle != "yellow") return "";
+  for (const Quadrant& q : quadrants) {
+    if (q.id != g.quadrant) continue;
+    for (const Toggle& t : toggles)
+      if (t.id == q.toggle && t.touched && touch_unsets_toggle) return " (" + g.quadrant + " Toggle: a robot is touching it, so it isn't set to a color, SC4b)";
+  }
+  return toggle == "yellow" ? " (" + g.quadrant + " Toggle isn't set)" : " (" + g.quadrant + " Toggle is " + toggle + ")";
+}
+
 Score computeScore(bool end_of_match) {
   Score s;
   s.midfield = robotInMidfield();
@@ -478,7 +499,7 @@ Score computeScore(bool end_of_match) {
     char line[200];
     if (skills) std::snprintf(line, sizeof(line), "Goal %s: %s -> %.0f pts", g.id.c_str(), detail.c_str(), goal_skills);
     else std::snprintf(line, sizeof(line), "Goal %s: %s -> red %.0f, blue %.0f", g.id.c_str(), detail.c_str(), goal_red, goal_blue);
-    s.lines.push_back(line);
+    s.lines.push_back(std::string(line) + yellowWhy(g, halves, midfield_goal, qcolor, toggle, skills, end_of_match, s.midfield));
   }
   if (skills && end_of_match && s.midfield) s.skills += points.midfield;
   return s;
@@ -778,6 +799,14 @@ double robotLength() { return robot_length; }
 double robotWidth() { return robot_width; }
 double driveInchesPerRev() { return drive_inches_per_rev; }
 double driveTravelScale() { return drive_travel_scale; }
+double liftMotorRpm() { return lift_motor_rpm; }
+void endPeriod() {
+  if (period_over) return;
+  period_over = true;
+  lift_fall_v = 0;
+  if (has_lift && lift_h > 0.05) event("Period over: motors off, so the cascade drops");
+}
+double rollerMotorRpm() { return roller_motor_rpm; }
 double liftHeight() { return lift_h; }
 bool clawClosed() { return !claw_was_open; }
 
@@ -939,6 +968,7 @@ bool load(const Config& cfg, std::string& error) {
     ports.lift_port = (int32_t)mech["lift"]["port"].num(0) - 1;
     lift_in_per_deg = mech["lift"]["inches_per_deg"].num(0.0082);
     lift_max = mech["lift"]["max_height"].num(22);
+    lift_motor_rpm = mech["lift"]["motor_rpm"].num(0);
   }
   has_claw = mech.has("claw");
   if (has_claw) {
@@ -959,6 +989,8 @@ bool load(const Config& cfg, std::string& error) {
     const json::Value& t = mech["toggle_roller"];
     ports.roller_port = (int32_t)t["port"].num(0) - 1;
     roller_reach = t["reach"].num(3.0);
+    roller_motor_rpm = t["motor_rpm"].num(0);
+    touch_unsets_toggle = t["touch_unsets_toggle"].boolean(false);
     roller_max_off = t["max_angle_off_deg"].num(35) * PI / 180;
     // Toggle degrees per motor degree: one flip (120 deg) per motor_revs_per_flip turns, reverse = forward through the faces
     double revs_per_flip = t["motor_revs_per_flip"].num(0);
@@ -1063,8 +1095,15 @@ void step(double now_ms, double x, double y, double heading_rad, const MechInput
   robot_h = heading_rad;
 
   // Lift and claw
-  lift_h = has_lift ? std::max(0.0, std::min(lift_max, in.lift_motor_deg * lift_in_per_deg)) : 0;
-  if (has_claw) {
+  double dt = last_step_ms > 0 ? std::max(0.0, (now - last_step_ms) / 1000.0) : 0;
+  last_step_ms = now;
+  if (period_over) {
+    lift_fall_v = std::min(LIFT_FALL_MAX, lift_fall_v + LIFT_FALL_ACCEL * dt);
+    lift_h = std::max(0.0, lift_h - lift_fall_v * dt);
+  } else {
+    lift_h = has_lift ? std::max(0.0, std::min(lift_max, in.lift_motor_deg * lift_in_per_deg)) : 0;
+  }
+  if (has_claw && !period_over) {
     if (in.claw_open && !claw_was_open && held >= 0) release();
     // Piston claw: grabs only at the moment it closes. Ratchet claw: while closed and empty, its
     // rollers take whatever comes into reach, even while driving, and center it like a grab
@@ -1080,9 +1119,12 @@ void step(double now_ms, double x, double y, double heading_rad, const MechInput
     o.z = std::max(0.0, lift_h + held_dz);
     // Lowered onto a Goal or stack it was above: it nests in (or rests on top) instead of passing through
     double floor_z = heldSupport(o);
-    if (prev_z >= floor_z - 0.05 && o.z < floor_z) o.z = floor_z;
+    bool resting_on = prev_z >= floor_z - 0.05 && o.z < floor_z;
+    if (resting_on) o.z = floor_z;
     if (o.lying) o.angle = robot_h + PI / 2;
     layoutAbove(held);
+    // The falling cascade set it down on a Goal or stack: it's placed there (and scored if it nests)
+    if (period_over && resting_on && floor_z > 0.05) release();
   }
 
   // The robot pushes floor objects out of its way
@@ -1263,10 +1305,12 @@ void recordSample(int sample_index, double t_s) {
   }
   for (size_t i = 0; i < toggles.size(); i++) {
     Toggle& t = toggles[i];
-    if (std::fabs(t.angle - t.recorded_angle) < 0.5) continue;
-    toggle_frames << (first_toggle ? "" : ",") << "[" << sample_index << "," << i << "," << fmt2(t.angle) << "]";
+    // [sample, Toggle, angle, touched]: a Toggle a Robot touches isn't set to any color (SC4b)
+    if (std::fabs(t.angle - t.recorded_angle) < 0.5 && t.touched == t.recorded_touched) continue;
+    toggle_frames << (first_toggle ? "" : ",") << "[" << sample_index << "," << i << "," << fmt2(t.angle) << "," << (t.touched ? 1 : 0) << "]";
     first_toggle = false;
     t.recorded_angle = t.angle;
+    t.recorded_touched = t.touched;
   }
   if (sample_index - last_score_sample >= 25) {
     last_score_sample = sample_index;

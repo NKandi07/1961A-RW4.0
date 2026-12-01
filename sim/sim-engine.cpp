@@ -191,6 +191,17 @@ void sideCommand(const std::vector<int32_t>& ports, int& mode, double& volts) {
   else { mode = any_coast ? DRIVE_COAST : DRIVE_BRAKE; volts = 0; }
 }
 
+// How much of the forward motion the drive asked for the robot really made this step (1 = all of
+// it; less when a wall or Field Element stops it). The robot keeps pushing as before, but the drive
+// encoders count only real forward travel, like a real drive that stalls against something instead
+// of its wheels spinning in place. Same as Route Lab's forwardMadeRatio().
+static double forwardMadeRatio(double dx, double dy, double heading, double wanted_fwd) {
+  if (std::fabs(wanted_fwd) < 1e-9) return 1;
+  double made_fwd = dx * std::sin(heading) + dy * std::cos(heading);
+  if (std::fabs(made_fwd - wanted_fwd) < 1e-6) return 1;
+  return std::max(0.0, std::min(1.0, made_fwd / wanted_fwd));
+}
+
 void physicsStep(double dt) {
   // Mechanism motors: speed follows the command quickly, position integrates
   for (auto& entry : motors()) {
@@ -252,9 +263,10 @@ void physicsStep(double dt) {
   double dx = (v * std::sin(avg) + lateral * std::cos(avg)) * dt;
   double dy = (v * std::cos(avg) - lateral * std::sin(avg)) * dt;
 
-  // Walls and Field Elements: the robot stops against them but its wheels keep spinning
-  // (encoders keep counting)
+  // Walls and Field Elements: the robot stops against them; for a tank drive the drive encoders then
+  // count only the forward travel really made (forwardMadeRatio), not wheels spinning in place
   double delta_heading = w * dt;
+  double wanted_fwd = v * dt;
   double new_x, new_y;
   if (game::active()) {
     new_x = true_x + dx;
@@ -271,6 +283,7 @@ void physicsStep(double dt) {
   true_y = new_y;
   true_heading += delta_heading;
   turn_rate = w;
+  double made = corner_ports.size() == 4 ? 1.0 : forwardMadeRatio(dx, dy, avg, wanted_fwd);
 
   // Mechanisms, Scoring Objects, Loaders and Toggles
   if (game::active()) {
@@ -289,10 +302,12 @@ void physicsStep(double dt) {
       m.raw_deg += m.rpm * 6.0 * dt;
     }
   } else {
+    double mid = (sides[0].wheel + sides[1].wheel) / 2, half = (sides[0].wheel - sides[1].wheel) / 2;
     for (int s = 0; s < 2; s++) {
+      double enc = made == 1.0 ? sides[s].wheel : mid * made + (s == 0 ? half : -half);
       for (int32_t p : (s == 0 ? robot.left_ports : robot.right_ports)) {
         MotorState& m = motors()[p];
-        m.rpm = sides[s].wheel / robot.inches_per_motor_rev * 60.0;
+        m.rpm = enc / robot.inches_per_motor_rev * 60.0;
         m.raw_deg += m.rpm * 6.0 * dt;
       }
     }
@@ -522,6 +537,15 @@ bool threadRunning(int32_t id) {
 }
 
 void motorRegister(int32_t port, double free_rpm) { if (free_rpm > 0) motors()[port].free_rpm = free_rpm; }
+static std::vector<std::vector<int32_t>>& motorGroups() { static std::vector<std::vector<int32_t>> g; return g; }
+void motorGroupRegister(const std::vector<int32_t>& ports) { if (!ports.empty()) motorGroups().push_back(ports); }
+void setMechanismRpm(int32_t port, double free_rpm) {
+  if (port < 0 || free_rpm <= 0) return;
+  motorRegister(port, free_rpm);
+  for (const std::vector<int32_t>& g : motorGroups())
+    if (std::find(g.begin(), g.end(), port) != g.end())
+      for (int32_t p : g) motorRegister(p, free_rpm);
+}
 void motorVoltage(int32_t port, double volts) { MotorState& m = motors()[port]; m.mode = 1; m.command = std::max(-12.0, std::min(12.0, volts)); }
 void motorPercent(int32_t port, double percent) { MotorState& m = motors()[port]; m.mode = 2; m.command = std::max(-100.0, std::min(100.0, percent)); }
 void motorSpinTo(int32_t port, double target_deg, double max_percent) {
@@ -682,6 +706,23 @@ void startRecording(const std::string& name, const std::string& viewer, const st
 
 [[noreturn]] void finishRun(const std::string& reason) {
   recordSample();
+  // End of the period: every motor stops and the cascade falls, recorded so the replay shows it.
+  // Runs until the cascade is down and things settle (at most 1.5 s). Same as Route Lab's endPeriod().
+  if (game::active() && recording) {
+    for (auto& kv : motors()) { kv.second.mode = 0; kv.second.stop_mode = 0; kv.second.command = 0; }
+    game::endPeriod();
+    if (game::liftHeight() > 0.001) {  // Already down: nothing falls, no extra time
+      int settled = 0;
+      for (int ms = 0; ms < 1500; ms++) {
+        physicsStep(0.001);
+        now_ms += 1;
+        if (now_ms >= next_record) { recordSample(); next_record += 10; }
+        settled = game::liftHeight() <= 0.001 ? settled + 1 : 0;
+        if (settled >= 50) break;
+      }
+      recordSample();
+    }
+  }
   double duration = samples.empty() ? 0 : samples.back().t;
 
   // Error between what RW believed and where the robot really was

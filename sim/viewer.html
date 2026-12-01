@@ -212,7 +212,11 @@ const SIM = /*SIM_DATA*/null;
     return out;
   }
   function toggleAngle(i, sample) { const f = lastAt(toggleTrack[i], sample); return f ? f[2] : 0; }
+  function touchUnsets() { return !!(M && M.toggle_roller && M.toggle_roller.touch_unsets_toggle === true); }
+  function toggleTouched(i, sample) { const f = lastAt(toggleTrack[i], sample); return !!(f && f[3]); }
+  // The color it counts as: a Toggle a Robot touches isn't set to any color (SC4b), so yellow
   function toggleColor(i, sample) {
+    if (toggleTouched(i, sample) && touchUnsets()) return 'yellow';
     const t = F.toggles[i], a = toggleAngle(i, sample);
     const n = Math.round(a / 120), tol = F.toggle_shape.set_tolerance_deg || 12;
     if (Math.abs(a - n * 120) > tol) return 'yellow';
@@ -320,10 +324,10 @@ const SIM = /*SIM_DATA*/null;
       ctx.strokeStyle = css(l.alliance === 'red' ? '--red' : '--blue'); ctx.lineWidth = 2;
       ctx.strokeRect(bx, by, ls.depth * scale, ls.width * scale);
     }
-    F.toggles.forEach((t, i) => drawToggleBar(t, colorVar(toggleColor(i, index))));
+    F.toggles.forEach((t, i) => drawToggleBar(t, colorVar(toggleColor(i, index)), touchUnsets() && toggleTouched(i, index)));
   }
   // Toggle as a wide bar along its wall (drawn bigger than life so its color is easy to read)
-  function drawToggleBar(t, color) {
+  function drawToggleBar(t, color, touched) {
     const L = F.toggle_shape.length / 2, inset = 1.6, sx = Math.sign(t.x), sy = Math.sign(t.y);
     const pts = t.axis === 'x' ? [[t.x - L, t.y - sy * inset], [t.x + L, t.y - sy * inset]]
                                : [[t.x - sx * inset, t.y - L], [t.x - sx * inset, t.y + L]];
@@ -331,6 +335,7 @@ const SIM = /*SIM_DATA*/null;
     ctx.save(); ctx.lineCap = 'round';
     line(pts, css('--wall'), w + 3);
     line(pts, color, w);
+    if (touched) { ctx.lineCap = 'butt'; line(pts, css('--wall'), w * 0.45, [5, 5]); }
     ctx.restore();
   }
   // Little bubble next to each Goal: how many Pin halves of each color show on it
@@ -589,7 +594,8 @@ const SIM = /*SIM_DATA*/null;
       // Orient: local x along the wall, and face 0 pointing up and into the field
       const inward = t.axis === 'x' ? -Math.sign(t.y) : -Math.sign(t.x);
       if (t.axis === 'y') pivot.rotation.y = Math.PI / 2;
-      pivot.userData = { spin, base: inward * (t.axis === 'x' ? 1 : -1) * Math.PI / 4 };
+      // The counted face points up and into the field, where it's seen from inside (base rotation about the wall)
+      pivot.userData = { spin, base: -inward * (t.axis === 'x' ? 1 : -1) * Math.PI / 4 };
       scene.add(pivot);
       return pivot;
     });
@@ -746,7 +752,7 @@ const SIM = /*SIM_DATA*/null;
     }
     const status = [];
     const dot = c => `<i class="dot" style="background:${c}"></i>`;
-    F.toggles.forEach((tg, i) => { const c = toggleColor(i, index); status.push(`<span class="chip">${dot(colorVar(c))}${tg.quadrant} Toggle ${c}</span>`); });
+    F.toggles.forEach((tg, i) => { const c = toggleColor(i, index); status.push(`<span class="chip">${dot(colorVar(c))}${tg.quadrant} Toggle ${c}${touchUnsets() && toggleTouched(i, index) ? ' (robot touching)' : ''}</span>`); });
     if (atEnd) {
       if (final.midfield) status.push(`<span class="chip">${dot(css('--good'))}in the Midfield${skills ? ' (+8)' : ''}</span>`);
       if (!skills) {
@@ -781,7 +787,10 @@ const SIM = /*SIM_DATA*/null;
   function draw() {
     const s = S[index];
     if (mode3d && three) three.update(); else draw2d();
-    document.getElementById('clock').textContent = fmt(s[0], 2) + ' / ' + fmt(S[S.length - 1][0], 2) + ' s';
+    // Past the 15 / 60 s limit it's the cascade dropping after the buzzer
+    const lim = SIM.limit || Infinity, end = S[S.length - 1][0];
+    document.getElementById('clock').textContent = s[0] > lim + 0.001 ? `${fmt(lim, 2)} s + ${fmt(s[0] - lim, 2)} s after the buzzer`
+      : fmt(s[0], 2) + ' / ' + fmt(Math.min(end, lim), 2) + ' s' + (end > lim + 0.001 ? ' +' : '');
     slider.value = index;
     const err = Math.hypot(s[4] - s[1], s[5] - s[2]);
     const herr = ((s[6] - s[3]) % 360 + 540) % 360 - 180;

@@ -228,6 +228,12 @@ int main(int argc, char** argv) {
     }
   }
   rwsim::setup(robot, opt.world, belief);
+  if (game_on) {
+    // Mechanism speeds (robot-mechanisms.json motor_rpm), set on every motor in each one's group
+    rwsim::game::MechPorts mp = rwsim::game::mechPorts();
+    rwsim::setMechanismRpm(mp.lift_port, rwsim::game::liftMotorRpm());
+    rwsim::setMechanismRpm(mp.roller_port, rwsim::game::rollerMotorRpm());
+  }
 
   // Pre-autonomous: runPreAutonomous() calibrates the IMU and starts odometry and the selector
   startRobot();
