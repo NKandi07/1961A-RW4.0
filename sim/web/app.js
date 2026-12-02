@@ -635,6 +635,18 @@
     if (t > lim + 0.001) return `${fmt(lim, 2)} s + ${fmt(t - lim, 2)} s after the buzzer`;
     return fmt(t, 2) + ' / ' + fmt(Math.min(end, lim), 2) + ' s' + (end > lim + 0.001 ? ' +' : '');
   }
+  // Low power (for school Chromebooks and other slow machines): lighter drawing, 30 fps playback
+  function setLowPower(on, remember) {
+    state.lowPower = !!on;
+    $('lowPowerToggle').checked = state.lowPower;
+    viewer.setLowPower(state.lowPower);
+    if (remember) local('lowPower', state.lowPower ? '1' : '0');
+  }
+  function defaultLowPower() {
+    const saved = local('lowPower');
+    if (saved === '1' || saved === '0') return saved === '1';
+    return /\bCrOS\b/.test(navigator.userAgent || '') || (navigator.hardwareConcurrency || 8) <= 4;
+  }
   function showIndex(i) {
     const r = state.lastRun;
     if (!r) { $('clock').textContent = '0.00 s'; $('liveScore').replaceChildren(); setLine(0); updatePosePanel(0); if (state.pin) placePin(); return; }
@@ -685,9 +697,13 @@
     state.simTime += dt * parseFloat($('speed').value);
     const end = S[S.length - 1][0];
     if (state.simTime >= end) { state.simTime = end; pause(); }
-    let lo = 0, hi = S.length - 1;
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (S[mid][0] <= state.simTime) lo = mid; else hi = mid - 1; }
-    showIndex(lo);
+    const skip = state.lowPower && state.playing && ts - (state.lastDrawTs || 0) < 33;
+    if (!skip) {
+      state.lastDrawTs = ts;
+      let lo = 0, hi = S.length - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (S[mid][0] <= state.simTime) lo = mid; else hi = mid - 1; }
+      showIndex(lo);
+    }
     if (state.playing) requestAnimationFrame(tick);
   }
 
@@ -799,6 +815,8 @@
   function renderRobotSummary() {
     if (!state.robot) return;
     const r = robotForRuns(), s = r.settings, m = r.mechanisms || {};
+    // The views draw the robot with the settings in use (e.g. the claw type), not just the code's
+    if (viewer) viewer.setField(state.field, m);
     if ($('clawType')) $('clawType').value = (m.claw && m.claw.type) === 'ratchet' ? 'ratchet' : 'piston';
     const grid = $('robotGrid');
     grid.replaceChildren();
@@ -828,6 +846,7 @@
     $('playBtn').addEventListener('click', () => (state.playing ? pause() : play(false)));
     $('time').addEventListener('input', () => { pause(); const i = +$('time').value; state.simTime = state.lastRun ? state.lastRun.samples[i][0] : 0; showIndex(i); });
     $('gridToggle').addEventListener('change', () => viewer.setGrid($('gridToggle').checked));
+    $('lowPowerToggle').addEventListener('change', () => setLowPower($('lowPowerToggle').checked, true));
     $('field').addEventListener('mousemove', e => {
       const c = viewer.coordsAt(e.clientX, e.clientY);
       $('pbCX').textContent = c && c.code ? fmt(c.code[0], 1) : '–';
@@ -996,8 +1015,8 @@
       $('bootError').textContent = 'Route Lab couldn\'t load its robot and field data (' + e.message + '). Reload the page.';
       return;
     }
-    viewer = window.RWViewer.create({ canvas: $('field'), host3d: $('view3dHost'), field: state.field, mechanisms: state.robot.mechanisms, onClickField: (x, y) => pinAt({ x, y }) });
-    viewer.resize();
+    viewer = window.RWViewer.create({ canvas: $('field'), host3d: $('view3dHost'), field: state.field, mechanisms: robotForRuns().mechanisms, onClickField: (x, y) => pinAt({ x, y }) });
+    setLowPower(defaultLowPower(), false);  // Also sizes the field
     // Autocomplete and parameter hints in the code editor (registered before bind() so it sees keys first)
     window.RWHighlight.create({ textarea: $('code'), host: document.querySelector('.editor'), robot: () => state.robot, shared: () => state.shared });
     window.RWComplete.create({ textarea: $('code'), host: document.querySelector('.editor'), robot: () => state.robot, shared: () => state.shared });

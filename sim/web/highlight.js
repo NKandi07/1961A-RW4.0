@@ -88,20 +88,20 @@
     }
     function syncScroll() { pre.scrollTop = ta.scrollTop; pre.scrollLeft = ta.scrollLeft; }
 
-    // Code also changes without an input event (opening a route, restoring a version), so watch
-    // the value each frame; comparing is cheap next to re-coloring, which only runs on a change
+    // Code also changes without an input event (opening a route, restoring a version), so check the
+    // value a few times a second; typing re-colors right away through the input event
     let lastText = null;
     function frame() {
       const v = ta.value;
       if (v !== lastText) { lastText = v; render(v); syncScroll(); }
-      requestAnimationFrame(frame);
     }
     ta.addEventListener('scroll', syncScroll);
     ta.addEventListener('input', () => { lastText = ta.value; render(lastText); syncScroll(); });
     if (window.ResizeObserver) new ResizeObserver(() => { syncBox(); syncScroll(); }).observe(ta);
     window.addEventListener('resize', syncBox);
     syncBox();
-    requestAnimationFrame(frame);
+    frame();
+    setInterval(frame, 300);
     return { refresh() { commandNames = null; lastText = null; } };
   }
 

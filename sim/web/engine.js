@@ -147,7 +147,9 @@
       const bx = frameX + rx * Math.cos(t) + ry * Math.sin(t), by = frameY - rx * Math.sin(t) + ry * Math.cos(t);
       samples.push([r2((now - recordStart) / 1000), r2(trueX), r2(trueY), r2(trueH * 180 / PI), r2(bx), r2(by), r2(rh + frameTurn),
         belief.moving() ? 1 : 0, 0, 0, 0, r2(sideVolts(robot.left_ports)), r2(sideVolts(robot.right_ports)),
-        game ? r2(game.liftHeight()) : 0, game && game.clawClosed() ? 1 : 0, r2(rx), r2(ry), r2(rh)]);
+        game ? r2(game.liftHeight()) : 0, game && game.clawClosed() ? 1 : 0, r2(rx), r2(ry), r2(rh),
+        // [18] Toggle roller motor degrees since the start (spins the 3D flaps)
+        game && game.ports.roller >= 0 ? r2(motorAt(game.ports.roller).raw_deg - rollerStart) : 0]);
       lines.push(lineSource ? lineSource() : 0);
       if (game) game.recordSample(samples.length - 1, (now - recordStart) / 1000);
     }

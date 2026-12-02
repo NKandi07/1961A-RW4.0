@@ -7,11 +7,20 @@
   function create(opts) {
     const canvas = opts.canvas, host3d = opts.host3d;
     const ctx = canvas.getContext('2d');
-    const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    // Theme colors, looked up once and kept until the theme changes (reading them from the page on
+    // every draw was the top view's biggest cost on slow machines)
+    const cssCache = new Map();
+    const css = n => { let c = cssCache.get(n); if (c === undefined) { c = getComputedStyle(document.documentElement).getPropertyValue(n).trim(); cssCache.set(n, c); } return c; };
+    const themeChanged = () => { cssCache.clear(); draw(); };
+    if (window.matchMedia) { const mq = window.matchMedia('(prefers-color-scheme: dark)'); if (mq.addEventListener) mq.addEventListener('change', themeChanged); }
+    if (window.MutationObserver) new MutationObserver(themeChanged).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] });
+    // Low power: draw at 1 pixel per CSS pixel and keep the 3D view light
+    let lowPower = false;
+    const pixelRatio = () => lowPower ? 1 : Math.min(window.devicePixelRatio || 1, 2);
     let field = opts.field, mech = opts.mechanisms;
     let SIM = null, ghost = null, index = 0, preview = null;
     let objTrack = [], toggleTrack = [];
-    let mode3d = false, three = null;
+    let mode3d = false, three = null, dirty3d = true;
     let onPick = null;
 
     const half = () => field.field.half;
@@ -58,7 +67,7 @@
     const unpx = (cx, cy) => [(cx - pad) / scale - half(), half() - (cy - pad) / scale];
     function resize() {
       const w = canvas.clientWidth || 560;
-      const ratio = window.devicePixelRatio || 1;
+      const ratio = pixelRatio();
       canvas.width = w * ratio; canvas.height = w * ratio;
       canvas.style.height = w + 'px';
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -338,13 +347,14 @@
     // ---- 3D view (three.js) ----
     function build3d() {
       const T = window.THREE;
-      const renderer = new T.WebGLRenderer({ antialias: true });
-      renderer.setPixelRatio(window.devicePixelRatio || 1);
+      const renderer = new T.WebGLRenderer({ antialias: !lowPower, powerPreference: lowPower ? 'low-power' : 'default' });
+      renderer.setPixelRatio(pixelRatio());
       host3d.appendChild(renderer.domElement);
       const scene = new T.Scene();
       const camera = new T.PerspectiveCamera(42, 1, 1, 2000);
       camera.position.set(0, 150, 170);
       const controls = new T.OrbitControls(camera, renderer.domElement);
+      controls.addEventListener('change', () => { dirty3d = true; });
       controls.maxPolarAngle = Math.PI / 2 - 0.05;
       controls.enableDamping = true;
       scene.add(new T.HemisphereLight(0xffffff, 0x445566, 0.85));
@@ -440,24 +450,196 @@
         g.add(lower, upper);
         return g;
       }
-      const robot = new T.Group();
+      // ---- The robot: 1961A's cascade bot (purple drive with omni wheels and green gears, black
+      // polycarb front plate and aligner fins, a three-stage silver/black cascade at the back with the
+      // claw (piston or ratchet) mounted on its last stage, and a fixed front frame with the red air tank
+      // and the Toggle flaps).
+      // Robot frame: x right, P's y forward, z up. The claw is at the back, where the sim's claw is.
       const rh = (mech && mech.robot && mech.robot.height) || 14;
-      const bodyMat = mat(css('--true'), { transparent: true, opacity: 0.55 });
-      for (const r of shapeRects()) {
-        const box = new T.Mesh(new T.BoxGeometry(r.x1 - r.x0, rh * 0.55, r.y1 - r.y0), bodyMat);
-        box.position.set((r.x0 + r.x1) / 2, rh * 0.55 / 2 + 0.6, -(r.y0 + r.y1) / 2);
-        robot.add(box);
+      const RL = (mech && mech.robot && mech.robot.length) || 12.6, RW = (mech && mech.robot && mech.robot.width) || 12.6;
+      const clawX = mech && mech.claw ? mech.claw.x || 0 : 0, clawY = mech && mech.claw ? mech.claw.y : -7, grip = mech && mech.claw ? mech.claw.grip_height : 2;
+      const robot = new T.Group();
+      const mPurple = mat('#5b3a9e', { roughness: 0.5, metalness: 0.08 });
+      const mSilver = mat('#d3d7dc', { roughness: 0.42, metalness: 0.12 });
+      const mBlack = mat('#25272c', { roughness: 0.55, metalness: 0.05 });
+      const mPoly = mat('#0d0e10', { roughness: 0.15, metalness: 0.1 });
+      const mRed = mat('#d42d2d', { roughness: 0.35, metalness: 0.1 });
+      const mGreen = mat('#2f6a46', { roughness: 0.6 }), mBumper = mat('#2a4f3c', { roughness: 0.7 });
+      const mRoller = mat('#b9b8ae', { roughness: 0.8 }), mRubber = mat('#141517', { roughness: 0.95 }), mWhite = mat('#eceae4', { roughness: 0.6 });
+      // Box in robot inches: size (sx along x, sy along y, sz up), center (x, y, z)
+      const box = (sx, sy, sz, x, y, z, m, parent = robot) => {
+        const b = new T.Mesh(new T.BoxGeometry(sx, sz, sy), m); b.position.set(x, z, -y); parent.add(b); return b;
+      };
+      // Cylinder along x (axle-like), radius r, length len, center (x, y, z)
+      const cylX = (r, len, x, y, z, m, parent = robot, seg = 18) => {
+        const c = new T.Mesh(new T.CylinderGeometry(r, r, len, seg), m); c.rotation.z = Math.PI / 2; c.position.set(x, z, -y); parent.add(c); return c;
+      };
+      // A bar between two points (robot inches), thickness w x d
+      const bar = (a, b, w, d, m, parent = robot) => {
+        const from = new T.Vector3(a[0], a[2], -a[1]), to = new T.Vector3(b[0], b[2], -b[1]);
+        const mesh = new T.Mesh(new T.BoxGeometry(w, from.distanceTo(to), d), m);
+        mesh.position.copy(from).add(to).multiplyScalar(0.5);
+        mesh.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), to.clone().sub(from).normalize());
+        parent.add(mesh); return mesh;
+      };
+      const hx = RW / 2, hy = RL / 2;
+
+      // Drive: purple C-channel sides with crossbars, three wheels a side (omni, traction, omni) and
+      // their green gears, green bumper rollers at the corners
+      for (const sx of [-1, 1]) {
+        box(1.0, RL, 1.5, sx * (hx - 0.5), 0, 1.75, mPurple);
+        box(0.25, RL - 1, 1.1, sx * (hx - 1.2), 0, 1.9, mPurple);
+        for (const [wy, omni] of [[hy - 2.3, true], [0, false], [-(hy - 2.3), true]]) {
+          cylX(1.6, 1.0, sx * (hx - 2.05), wy, 1.6, omni ? mRoller : mSilver);
+          cylX(1.45, 1.06, sx * (hx - 2.05), wy, 1.6, mRubber, robot, 12);
+          cylX(1.7, 0.2, sx * (hx - 2.75), wy, 1.6, mGreen, robot, 24);
+        }
+        cylX(0.6, 0.2, sx * (hx - 2.75), (hy - 2.3) / 2, 1.6, mRed, robot, 12);
+        for (const sy of [-1, 1]) {
+          const bump = new T.Mesh(new T.CylinderGeometry(0.75, 0.75, 0.5, 18), mBumper);
+          bump.position.set(sx * (hx + 0.1), 1.9, -sy * (hy + 0.05)); robot.add(bump);
+        }
       }
-      const frontY = Math.max(...shapeRects().map(r => r.y1));
-      const nose = new T.Mesh(new T.ConeGeometry(1.2, 3, 12), mat(css('--true')));
-      nose.rotation.x = -Math.PI / 2; nose.position.set(0, rh * 0.55 + 1.2, -frontY + 1.5);
-      robot.add(nose);
-      const clawY = mech && mech.claw ? mech.claw.y : -7, grip = mech && mech.claw ? mech.claw.grip_height : 2;
-      const carriage = new T.Mesh(new T.BoxGeometry(5, 0.8, 1.2), mat('#555b66'));
-      robot.add(carriage);
-      const clawMark = new T.Mesh(new T.TorusGeometry(1.4, 0.3, 6, 16), mat(css('--good')));
-      clawMark.rotation.x = Math.PI / 2;
-      robot.add(clawMark);
+      for (const sy of [-1, 1]) box(RW - 2, 0.9, 1.2, 0, sy * (hy - 0.6), 1.6, mPurple);
+      // Black polycarbonate: front plate, and the aligner fins at the back that guide a Goal to the claw
+      box(RW - 4.5, 0.15, 3.4, 0, hy - 0.3, 2.6, mPoly);
+      for (const sx of [-1, 1]) {
+        const fin = new T.Mesh(new T.BoxGeometry(0.15, 2.6, 3.4), mPoly);
+        fin.position.set(sx * 3.1, 1.6, -(-(hy - 0.4))); fin.rotation.y = sx * 0.5; robot.add(fin);
+      }
+      // Electronics: brain and battery
+      box(4.4, 3.0, 1.0, 1.2, 1.4, 3.0, mBlack);
+      box(2.2, 4.6, 1.6, -2.6, 1.2, 3.2, mBlack);
+      // Red team plate on the side
+      const tex = (() => {
+        const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+        const g = c.getContext('2d'); g.fillStyle = '#cf2a2a'; g.fillRect(0, 0, 256, 128);
+        g.fillStyle = '#ffffff'; g.font = 'bold 66px Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('1961A', 128, 66);
+        return new T.CanvasTexture(c);
+      })();
+      const mPlate = new T.MeshStandardMaterial({ map: tex, roughness: 0.5, side: T.DoubleSide });
+      for (const sx of [-1, 1]) {
+        const plate = new T.Mesh(new T.PlaneGeometry(4.6, 2.3), mPlate);
+        plate.position.set(sx * (hx + 0.05), 3.6, -2.6); plate.rotation.y = sx * Math.PI / 2; robot.add(plate);
+      }
+
+      // Cascade at the back: a fixed stage and three moving stages standing side by side, one behind the
+      // other, all the same width, alternating silver and black C-channel, each topped with a black
+      // perforated crossbar. The last (back) stage is short, barely taller than the claw mounted on it.
+      // Each stage rises a third of the lift height, so the last one moves the full lift height.
+      const stageDepth = 1.45, lastStageY = clawY + 1.6;
+      const towerY = lastStageY + 3 * stageDepth, baseH = Math.max(rh + 3, 16);
+      const stageW = [4.4, 4.4, 4.4, 4.4], lastStageH = 4.5;
+      const stageMat = [mSilver, mBlack, mSilver, mBlack];
+      const stages = [];
+      for (let k = 0; k < 4; k++) {
+        const s = new T.Group(); robot.add(s);
+        const h = k === 3 ? lastStageH : baseH - k * 0.4, z0 = 2.4 + k * 0.2, y0 = towerY - k * stageDepth;
+        for (const sx of [-1, 1]) {
+          box(0.9, 1.4, h, sx * stageW[k], y0, z0 + h / 2, stageMat[k], s);
+          box(0.2, 1.0, h, sx * (stageW[k] - 0.55), y0, z0 + h / 2, k % 2 ? mSilver : mBlack, s);
+        }
+        box(2 * stageW[k] + 0.9, 1.1, 0.9, 0, y0, z0 + h - 0.45, k % 2 ? mSilver : mBlack, s);
+        box(2 * stageW[k] - 0.4, 0.3, 0.3, 0, y0, z0 + h * 0.55, mSilver, s);
+        if (k === 0) for (const sx of [-1, 1]) for (const dx of [-0.5, 0.5]) {
+          const str = new T.Mesh(new T.CylinderGeometry(0.05, 0.05, h - 3, 4), mRubber);
+          str.position.set(sx * (stageW[k] - 1.6) + dx, z0 + h / 2, -(y0 - 0.9)); s.add(str);
+        }
+        if (k > 0) stages.push(s);
+      }
+      // The claw, mounted directly on the last stage: a bracket from its rails back to the claw point
+      // at the grip height, and two black jaws with red tips that close on the held object
+      const last = stages[stages.length - 1], lastY = lastStageY, lastZ0 = 2.4 + 3 * 0.2;
+      for (const sx of [-1, 1]) box(0.7, 0.7, lastZ0 - grip + 0.8, sx * stageW[3], lastY, grip + (lastZ0 - grip + 0.8) / 2 - 0.4, mBlack, last);
+      box(2 * stageW[3] + 0.7, 0.8, 0.7, 0, lastY, grip, mSilver, last);
+      box(3.2, Math.abs(clawY - lastY) + 0.6, 0.6, clawX, (clawY + lastY) / 2, grip, mSilver, last);
+      // The claw, mounted on the last stage. Piston claw: two black jaws with red tips. Ratchet claw
+      // (from 1961A's): a curved black bracket with red gears and chain, and two upright shafts either
+      // side of the held object, each with stacked light grey spoked wheels. Rebuilt when the type changes.
+      const mWheel = mat('#d9dadb', { roughness: 0.7 }), mHub = mat('#9fa3a8', { roughness: 0.4, metalness: 0.3 });
+      const clawType = () => (mech && mech.claw && mech.claw.type === 'ratchet' ? 'ratchet' : 'piston');
+      let clawPart = null, clawPartType = null, fingers = [], shafts = [];
+      // A spoked flex wheel lying flat (vertical axle) at robot (x, y, z)
+      function flexWheel(parent, x, y, z) {
+        const g = new T.Group(); g.position.set(x, z, -y); parent.add(g);
+        const tire = new T.Mesh(new T.CylinderGeometry(1.15, 1.15, 0.55, 22), mWheel); g.add(tire);
+        for (let k = 0; k < 6; k++) {
+          const hole = new T.Mesh(new T.CylinderGeometry(0.22, 0.22, 0.57, 8), mHub);
+          const a = k * Math.PI / 3; hole.position.set(Math.cos(a) * 0.62, 0, Math.sin(a) * 0.62); g.add(hole);
+        }
+        const hub = new T.Mesh(new T.CylinderGeometry(0.28, 0.28, 0.62, 10), mHub); g.add(hub);
+        return g;
+      }
+      function buildClaw() {
+        if (clawPart) last.remove(clawPart);
+        clawPart = new T.Group(); last.add(clawPart);
+        clawPartType = clawType(); fingers = []; shafts = [];
+        if (clawPartType === 'piston') {
+          for (const sx of [-1, 1]) {
+            const f = new T.Group(); f.position.set(clawX + sx * 1.3, grip, -clawY); clawPart.add(f);
+            const jaw = new T.Mesh(new T.BoxGeometry(0.45, 1.3, 2.6), mBlack); jaw.position.set(0, 0, 0.5); f.add(jaw);
+            const tip = new T.Mesh(new T.BoxGeometry(0.5, 1.3, 0.5), mRed); tip.position.set(-sx * 0.35, 0, 1.7); f.add(tip);
+            fingers.push({ f, sx });
+          }
+          return;
+        }
+        // Curved bracket: black bars bending from the stage around behind the claw point
+        const arcZ = grip + 2.3, spread = 2.5;
+        bar([-spread - 0.6, lastY - 0.2, arcZ], [-1.0, clawY + 1.9, arcZ + 0.3], 0.7, 0.7, mBlack, clawPart);
+        bar([spread + 0.6, lastY - 0.2, arcZ], [1.0, clawY + 1.9, arcZ + 0.3], 0.7, 0.7, mBlack, clawPart);
+        bar([-1.0, clawY + 1.9, arcZ + 0.3], [1.0, clawY + 1.9, arcZ + 0.3], 0.7, 0.7, mBlack, clawPart);
+        // Red gears and a chain run in the middle
+        for (const gx of [-0.7, 0.7]) {
+          const gear = new T.Mesh(new T.CylinderGeometry(0.75, 0.75, 0.25, 20), mRed);
+          gear.position.set(clawX + gx, arcZ - 0.1, -(clawY + 1.5)); clawPart.add(gear);
+        }
+        box(2.8, 0.25, 0.35, clawX, clawY + 1.5, arcZ - 0.35, mRubber, clawPart);
+        // Two upright shafts either side of the object, two wheels low and one high on each
+        for (const sx of [-1, 1]) {
+          const s = new T.Group(); s.position.set(clawX + sx * spread, 0, -(clawY + 0.6)); clawPart.add(s);
+          const shaft = new T.Mesh(new T.CylinderGeometry(0.2, 0.2, 5.6, 8), mBlack); shaft.position.set(0, grip + 1.6, 0); s.add(shaft);
+          const wheels = new T.Group(); s.add(wheels);
+          for (const wz of [grip - 0.6, grip + 0.25, grip + 3.6]) flexWheel(wheels, 0, 0, wz);
+          box(0.8, 1.4, 0.5, 0, 0.7, arcZ, mBlack, s);
+          shafts.push({ s, sx, wheels });
+        }
+      }
+      buildClaw();
+      // Braces from the front of the drive up to the fixed stage
+      for (const sx of [-1, 1]) bar([sx * (hx - 1.2), hy - 1.5, 2.4], [sx * stageW[0], towerY + 0.4, 2.4 + baseH * 0.55], 0.7, 1.0, mSilver);
+
+      // Front frame (fixed): silver bars angled forward from the drive, carrying the red air tank, black
+      // pistons and rubber rollers, with the Toggle flaps on its top at the Toggle's height
+      const flapZ = (field.toggle_shape && field.toggle_shape.axis_height) || 12;
+      const frameBase = [hy - 4.5, 3.0], frameTop = [hy + 0.6, flapZ - 0.6];
+      for (const sx of [-1, 1]) {
+        bar([sx * (hx - 1.3), frameBase[0], frameBase[1]], [sx * (hx - 1.3), frameTop[0], frameTop[1]], 0.9, 0.9, mSilver);
+        bar([sx * (hx - 1.3), frameBase[0] - 2.2, frameBase[1]], [sx * (hx - 1.3), frameTop[0] - 2.6, frameTop[1] - 0.6], 0.6, 0.6, mSilver);
+        const roller = cylX(0.6, 1.0, sx * (hx - 0.4), frameTop[0] + 0.2, frameTop[1] + 0.2, mRubber, robot, 14);
+        roller.rotation.z = 0; roller.rotation.x = Math.PI / 2;
+      }
+      box(RW - 2.2, 0.8, 0.7, 0, frameTop[0], frameTop[1], mSilver);
+      box(RW - 2.6, 0.7, 0.6, 0, (frameBase[0] + frameTop[0]) / 2 - 0.4, (frameBase[1] + frameTop[1]) / 2 - 0.4, mPurple);
+      cylX(0.85, 7.4, 0, (frameBase[0] + frameTop[0]) / 2 + 0.6, (frameBase[1] + frameTop[1]) / 2 + 0.9, mRed, robot, 20);
+      for (const sx of [-1, 1]) cylX(0.88, 0.5, sx * 3.7, (frameBase[0] + frameTop[0]) / 2 + 0.6, (frameBase[1] + frameTop[1]) / 2 + 0.9, mWhite, robot, 20);
+      for (const sx of [-1, 1]) box(1.4, 1.2, 1.1, sx * 4.4, frameTop[0] - 1.6, frameTop[1] - 1.4, mBlack);
+      const flaps = new T.Group(); flaps.position.set(0, flapZ, -(hy + 0.9)); robot.add(flaps);
+      cylX(0.22, RW - 0.6, 0, 0, 0, mSilver, flaps, 10);
+      for (const sx of [-0.62, 0.62]) for (const a of [0, Math.PI]) {
+        const arm = new T.Group(); arm.position.x = sx * (RW / 2 - 1.6); arm.rotation.x = a + 0.4; flaps.add(arm);
+        const stem = new T.Mesh(new T.BoxGeometry(0.4, 2.6, 0.4), mSilver); stem.position.y = 1.3; arm.add(stem);
+        const flap = new T.Mesh(new T.BoxGeometry(1.8, 1.8, 0.15), mBlack); flap.position.y = 3.2; arm.add(flap);
+      }
+      // Lift height (in) and claw state from the run
+      function poseRobot(lift, closed, rollerTurns) {
+        // Each stage rises a third of the lift; the last stage (with the claw) rises all of it
+        stages.forEach((s, i) => { s.position.y = lift * (i + 1) / stages.length; });
+        if (clawType() !== clawPartType) buildClaw();
+        for (const { f, sx } of fingers) f.rotation.y = closed ? 0 : sx * 0.45;
+        // Ratchet: set(true) swings the shafts apart to let go
+        for (const { s, sx } of shafts) s.position.x = clawX + sx * (2.5 + (closed ? 0 : 0.9));
+        flaps.rotation.x = -rollerTurns;  // The flaps turn with the toggle motor (one turn per motor turn)
+      }
       scene.add(robot);
       let meshes = [], pathLine = null, ghostLine = null, built = null;
       function rebuild() {
@@ -483,8 +665,7 @@
         robot.position.copy(P(pose[0], pose[1], 0));
         robot.rotation.y = -pose[2] * D2R;
         const lift = s ? s[13] : 0;
-        carriage.position.set(0, lift + grip, -clawY);
-        clawMark.position.set(mech && mech.claw ? mech.claw.x || 0 : 0, lift + grip, -clawY);
+        poseRobot(lift, s ? s[14] === 1 : true, s && s.length > 18 ? s[18] * D2R : 0);
         if (pathLine) pathLine.geometry.setDrawRange(0, index + 1);
         const visible = new Set();
         for (const o of objectsAt(index)) {
@@ -501,17 +682,20 @@
         meshes.forEach((m, id) => { if (!visible.has(id)) m.visible = false; });
         toggleMeshes.forEach((pv, i) => { pv.userData.spin.rotation.x = pv.userData.base + (SIM ? toggleAngle(i, index) : 0) * D2R; });
       }
-      function size() { const w = host3d.clientWidth || 560; renderer.setSize(w, w, false); camera.aspect = 1; camera.updateProjectionMatrix(); }
-      let running = false;
-      function loop() {
+      function size() { const w = host3d.clientWidth || 560; renderer.setPixelRatio(pixelRatio()); renderer.setSize(w, w, false); camera.aspect = 1; camera.updateProjectionMatrix(); dirty3d = true; }
+      // Draws only when the replay moved or the camera did (it used to redraw every frame, even idle);
+      // in low power, at most 30 times a second
+      let running = false, lastDraw = 0;
+      function loop(ts) {
         if (!mode3d) { running = false; return; }
-        update(); controls.update(); renderer.render(scene, camera);
+        const camMoved = controls.update();
+        if ((dirty3d || camMoved) && (!lowPower || ts - lastDraw >= 33)) { update(); renderer.render(scene, camera); dirty3d = false; lastDraw = ts; }
         requestAnimationFrame(loop);
       }
-      three = { size, start() { if (!running) { running = true; requestAnimationFrame(loop); } } };
+      three = { size, start() { dirty3d = true; if (!running) { running = true; requestAnimationFrame(loop); } } };
     }
 
-    function draw() { if (!mode3d) draw2d(); }
+    function draw() { dirty3d = true; if (!mode3d) draw2d(); }
 
     canvas.addEventListener('click', e => {
       const rect = canvas.getBoundingClientRect();
@@ -532,6 +716,8 @@
       get data() { return SIM; },
       setPicking(fn) { onPick = fn; canvas.style.cursor = fn ? 'crosshair' : ''; },
       setGrid(on) { gridOn = on; draw(); },
+      setLowPower(on) { lowPower = !!on; resize(); if (three) three.size(); },
+      get lowPower() { return lowPower; },
       // The code frame in use at the moment shown (null before a run without a start pose)
       frame: () => codeFrame(),
       fieldToCode: (x, y) => { const f = codeFrame(); return f ? fieldToCode(f, x, y) : null; },
