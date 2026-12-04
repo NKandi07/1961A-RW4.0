@@ -284,6 +284,11 @@ void physicsStep(double dt) {
   true_heading += delta_heading;
   turn_rate = w;
   double made = corner_ports.size() == 4 ? 1.0 : forwardMadeRatio(dx, dy, avg, wanted_fwd);
+  // Pushing into a wall at an angle: pivot on the touching corner to square up (game::wallAlign)
+  if (game::active() && made < 1) {
+    double turn_up = game::wallAlign(true_x, true_y, true_heading, std::fabs(wanted_fwd) * (1 - made) / dt, dt);
+    if (turn_up != 0) { true_heading += turn_up; game::resolveRobot(true_x, true_y, true_heading); }
+  }
 
   // Mechanisms, Scoring Objects, Loaders and Toggles
   if (game::active()) {

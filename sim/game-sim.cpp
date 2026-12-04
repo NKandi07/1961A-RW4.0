@@ -79,6 +79,10 @@ std::string field_text, mech_text;
 double half = 70.2, wall_height = 11.54;
 double midfield_l1 = 22.84, auto_line_half = 1.25;
 double pin_h = 6.5, pin_nest = 2.93, pin_flange_top = 3.13, pin_r = 1.58, lying_r = 1.18, lying_half = 2.15;
+double knock_speed = 18;  // in/s: a standing Pin on its own hit faster than this tips over
+// Ratchet intake: with the claw closed and empty and the cascade this low (in), a Pin on its own on
+// the floor within reach is pulled in, stood up and slid up into the claw
+const double INTAKE_MAX_LIFT = 1.0;
 double cup_h = 6.48, cup_r = 1.58;
 double goal_r = 2.9;
 double loader_depth = 3.74, loader_width = 4.02, loader_collision_depth = 1.2;
@@ -592,6 +596,42 @@ double distToObj(const Obj& o, V2 p) {
   return len(p - (a + e * t));
 }
 
+// A standing Pin on its own, hit faster than knock_speed, tips over away from the robot
+bool knockOver(Obj& o, V2 push, double speed) {
+  if (!o.pin || o.lying || o.above >= 0 || o.below >= 0 || o.state != FLOOR || speed < knock_speed) return false;
+  double a = std::atan2(push.x, push.y);
+  o.lying = true; o.angle = a; o.z = 0;
+  o.x += std::sin(a) * pin_h / 2; o.y += std::cos(a) * pin_h / 2;
+  o.dirty = true;
+  char text[160];
+  std::snprintf(text, sizeof(text), "Knocked over %s (hit at %.0f in/s)", objName(o).c_str(), speed);
+  event(text);
+  return true;
+}
+
+// Ratchet claw intake: a Pin on its own on the floor (standing or lying) slides up into the claw
+bool intake() {
+  if (lift_h > INTAKE_MAX_LIFT) return false;
+  V2 c = clawPoint();
+  int best = -1;
+  double best_d = 1e9;
+  for (size_t i = 0; i < objs.size(); i++) {
+    const Obj& o = objs[i];
+    if (!o.pin || o.state != FLOOR || o.below >= 0 || o.above >= 0) continue;
+    double d = distToObj(o, c);
+    if (d <= claw_reach && d < best_d) { best = (int)i; best_d = d; }
+  }
+  if (best < 0) return false;
+  Obj& o = objs[best];
+  std::string was = objName(o) + (o.lying ? " (lying down)" : "");
+  o.lying = false; o.angle = 0; o.x = c.x; o.y = c.y; o.z = lift_h;
+  held = best;
+  held_dz = 0;
+  setChainState(best, HELD);
+  event("Intook " + was + " from the floor: it slid up into the claw");
+  return true;
+}
+
 void grab() {
   V2 c = clawPoint();
   double grip_z = lift_h + claw_grip;
@@ -832,6 +872,7 @@ bool load(const Config& cfg, std::string& error) {
   pin_r = field["pin"]["flange_diameter"].num(3.16) / 2;
   lying_r = field["pin"]["lying_radius"].num(1.18);
   lying_half = field["pin"]["lying_half_length"].num(2.15);
+  knock_speed = field["pin"]["knock_over_speed"].num(18);
   cup_h = field["cup"]["height"].num(6.48);
   cup_r = field["cup"]["diameter"].num(3.16) / 2;
   goal_r = field["goal_base"]["collision_radius"].num(2.9);
@@ -1023,6 +1064,32 @@ void start(double x, double y, double heading_rad) {
   startChecks();
 }
 
+// Squaring up on a wall: pushing into a Field Perimeter wall with a corner on it, the robot pivots on
+// that corner until a face sits flush (the far corner keeps going at the blocked speed). Returns the
+// heading change (rad). Same as Route Lab's wallAlign().
+double wallAlign(double x, double y, double h, double blocked_speed, double dt) {
+  if (!(blocked_speed > 0) || !(dt > 0)) return 0;
+  const double TOUCH = 0.3, QUARTER = PI / 2;
+  double best = 0;
+  const double normals[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+  for (const auto& nrm : normals) {
+    double nx = nrm[0], ny = nrm[1];
+    bool touching = false;
+    for (const Poly& p : robotPolys(x, y, h))
+      for (int k = 0; k < 4; k++) if (p.p[k].x * nx + p.p[k].y * ny >= half - TOUCH) touching = true;
+    if (!touching) continue;
+    // Heading error to the nearest square-on angle (front, back or a side flush with this wall)
+    double wall_h = std::atan2(nx, ny);
+    double e = std::fmod(h - wall_h, QUARTER);
+    if (e > QUARTER / 2) e -= QUARTER;
+    if (e < -QUARTER / 2) e += QUARTER;
+    if (std::fabs(e) < 0.002) continue;
+    double turn = std::min(std::fabs(e), blocked_speed / std::max(robot_width / 2, 0.5) * dt);  // pivoting on a corner: lever ~ half the width
+    if (turn > std::fabs(best)) best = (e > 0 ? -1 : 1) * turn;
+  }
+  return best;
+}
+
 bool resolveRobot(double& x, double& y, double heading_rad) {
   bool blocked = false;
   std::vector<std::string> contact;
@@ -1089,6 +1156,9 @@ bool resolveRobot(double& x, double& y, double heading_rad) {
 }
 
 void step(double now_ms, double x, double y, double heading_rad, const MechInputs& in) {
+  // Robot speed at its edge (driving plus turning, ~6 in out): what decides if a Pin tips over
+  double hit_dt = last_step_ms > 0 ? std::max(0.0, (now_ms - last_step_ms) / 1000.0) : 0;
+  double hit_speed = hit_dt > 0 ? (std::hypot(x - robot_x, y - robot_y) + std::fabs(heading_rad - robot_h) * 6) / hit_dt : 0;
   now = now_ms;
   robot_x = x;
   robot_y = y;
@@ -1107,6 +1177,7 @@ void step(double now_ms, double x, double y, double heading_rad, const MechInput
     if (in.claw_open && !claw_was_open && held >= 0) release();
     // Piston claw: grabs only at the moment it closes. Ratchet claw: while closed and empty, its
     // rollers take whatever comes into reach, even while driving, and center it like a grab
+    if (!in.claw_open && held < 0 && claw_ratchet) intake();
     if (!in.claw_open && held < 0 && (claw_was_open || claw_ratchet)) grab();
     claw_was_open = in.claw_open;
   }
@@ -1140,10 +1211,13 @@ void step(double now_ms, double x, double y, double heading_rad, const MechInput
       double r = objRadius(o);
       bool any = false;
       for (int k = 0; k < n; k++) {
+        bool knocked = false;
         for (const Poly& p : polys) {
           V2 push;
+          if (circlePoly(p.p, 4, c[k], r, push) && knockOver(o, push, hit_speed)) { n = subCircles(o, c, off); any = false; knocked = true; break; }
           if (circlePoly(p.p, 4, c[k], r, push)) { moveObj(o, push, off[k]); n = subCircles(o, c, off); any = true; }
         }
+        if (knocked) break;
       }
       if (!any) break;
     }

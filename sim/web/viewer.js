@@ -260,10 +260,17 @@
     // replay it comes from the moment shown (each sample has RW's pose in both code and field terms),
     // so it's right whatever the route's setPose says, and it moves when a setPose re-anchors
     // odometry partway through. Before a run, it's the start pose with setPose(0, 0, 0).
-    let gridOn = true;
+    // Locked (the default), the grid keeps the frame the route set up at its start (after its own first
+    // setPose), so later heading resets don't turn it; unlocked, it follows every reset.
+    let gridOn = true, gridLock = true;
+    function lockedIndex() {
+      let i = 0;
+      while (i + 1 < SIM.samples.length && SIM.samples[i + 1][0] <= 0.05) i++;
+      return i;
+    }
     function codeFrame() {
       if (SIM && SIM.samples.length && SIM.samples[0].length > 17) {
-        const s = SIM.samples[Math.min(index, SIM.samples.length - 1)];
+        const s = SIM.samples[gridLock ? lockedIndex() : Math.min(index, SIM.samples.length - 1)];
         const t = (s[6] - s[17]) * D2R, rx = s[15], ry = s[16];
         return { t, x: s[4] - (rx * Math.cos(t) + ry * Math.sin(t)), y: s[5] - (-rx * Math.sin(t) + ry * Math.cos(t)) };
       }
@@ -716,6 +723,7 @@
       get data() { return SIM; },
       setPicking(fn) { onPick = fn; canvas.style.cursor = fn ? 'crosshair' : ''; },
       setGrid(on) { gridOn = on; draw(); },
+      setGridLock(on) { gridLock = !!on; draw(); },
       setLowPower(on) { lowPower = !!on; resize(); if (three) three.size(); },
       get lowPower() { return lowPower; },
       // The code frame in use at the moment shown (null before a run without a start pose)

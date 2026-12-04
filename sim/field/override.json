@@ -26,7 +26,9 @@
     "nest_depth": 2.93,
     "flange_top": 3.13,
     "lying_radius": 1.18,
-    "lying_half_length": 2.15
+    "lying_half_length": 2.15,
+    "knock_over_speed": 18,
+    "knock_over_note": "estimated: a standing Pin on its own that the robot hits faster than this (in/s, robot speed at the contact) tips over in the direction it was pushed; slower contact just pushes it"
   },
   "cup": {
     "height": 6.48,

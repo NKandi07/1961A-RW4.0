@@ -846,6 +846,7 @@
     $('playBtn').addEventListener('click', () => (state.playing ? pause() : play(false)));
     $('time').addEventListener('input', () => { pause(); const i = +$('time').value; state.simTime = state.lastRun ? state.lastRun.samples[i][0] : 0; showIndex(i); });
     $('gridToggle').addEventListener('change', () => viewer.setGrid($('gridToggle').checked));
+    $('gridLockToggle').addEventListener('change', () => { viewer.setGridLock($('gridLockToggle').checked); local('gridLock', $('gridLockToggle').checked ? '1' : '0'); if (state.lastRun) showIndex(+$('time').value); });
     $('lowPowerToggle').addEventListener('change', () => setLowPower($('lowPowerToggle').checked, true));
     $('field').addEventListener('mousemove', e => {
       const c = viewer.coordsAt(e.clientX, e.clientY);
@@ -1017,6 +1018,8 @@
     }
     viewer = window.RWViewer.create({ canvas: $('field'), host3d: $('view3dHost'), field: state.field, mechanisms: robotForRuns().mechanisms, onClickField: (x, y) => pinAt({ x, y }) });
     setLowPower(defaultLowPower(), false);  // Also sizes the field
+    $('gridLockToggle').checked = local('gridLock') !== '0';
+    viewer.setGridLock($('gridLockToggle').checked);
     // Autocomplete and parameter hints in the code editor (registered before bind() so it sees keys first)
     window.RWHighlight.create({ textarea: $('code'), host: document.querySelector('.editor'), robot: () => state.robot, shared: () => state.shared });
     window.RWComplete.create({ textarea: $('code'), host: document.querySelector('.editor'), robot: () => state.robot, shared: () => state.shared });

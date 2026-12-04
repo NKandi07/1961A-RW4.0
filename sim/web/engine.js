@@ -188,6 +188,11 @@
       dx = nx - trueX; dy = ny - trueY;
       trueX = nx; trueY = ny; trueH += dHeading; turnRate = w;
       const made = forwardMadeRatio(dx, dy, avg, wantedFwd);
+      // Pushing into a wall at an angle: pivot on the touching corner to square up (game.wallAlign)
+      if (game && made < 1) {
+        const turnUp = game.wallAlign(trueX, trueY, trueH, Math.abs(wantedFwd) * (1 - made) / dt, dt);
+        if (turnUp !== 0) { trueH += turnUp; [trueX, trueY] = game.resolveRobot(trueX, trueY, trueH); }
+      }
       if (game) {
         const p = game.ports;
         game.step(now, trueX, trueY, trueH, {

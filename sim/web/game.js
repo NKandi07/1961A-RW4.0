@@ -20,6 +20,10 @@
     const autoLineHalf = (f.autonomous_line_width ?? 2.5) / 2;
     const pinH = field.pin.height, pinNest = field.pin.nest_depth, pinFlangeTop = field.pin.flange_top;
     const pinR = field.pin.flange_diameter / 2, lyingR = field.pin.lying_radius, lyingHalf = field.pin.lying_half_length;
+    const knockSpeed = field.pin.knock_over_speed ?? 18;
+    // Ratchet intake: with the claw closed and empty and the cascade this low (in), a Pin on its own on
+    // the floor within reach is pulled in, stood up and slid up into the claw
+    const INTAKE_MAX_LIFT = 1.0;
     const cupH = field.cup.height, cupR = field.cup.diameter / 2;
     const goalR = field.goal_base.collision_radius;
     const loaderWidth = field.loader_shape.width, loaderCollisionDepth = field.loader_shape.collision_depth;
@@ -378,6 +382,35 @@
       const t = Math.max(0, Math.min(1, ((p[0] - ax) * ex + (p[1] - ay) * ey) / (ex * ex + ey * ey)));
       return len(p[0] - (ax + ex * t), p[1] - (ay + ey * t));
     }
+    // A standing Pin on its own, hit faster than knockSpeed, tips over away from the robot
+    function knockOver(o, push, speed) {
+      if (!o.pin || o.lying || o.above >= 0 || o.below >= 0 || o.state !== FLOOR || speed < knockSpeed) return false;
+      const a = Math.atan2(push[0], push[1]);
+      o.lying = true; o.angle = a; o.z = 0;
+      o.x += Math.sin(a) * pinH / 2; o.y += Math.cos(a) * pinH / 2;
+      o.dirty = true;
+      event(`Knocked over ${objName(o)} (hit at ${speed.toFixed(0)} in/s)`);
+      return true;
+    }
+    // Ratchet claw intake: a Pin on its own on the floor (standing or lying) slides up into the claw
+    function intake() {
+      if (liftH > INTAKE_MAX_LIFT) return false;
+      const c = clawPoint();
+      let best = -1, bestD = 1e9;
+      for (let i = 0; i < objs.length; i++) {
+        const o = objs[i];
+        if (!o.pin || o.state !== FLOOR || o.below >= 0 || o.above >= 0) continue;
+        const d = distToObj(o, c);
+        if (d <= clawReach && d < bestD) { best = i; bestD = d; }
+      }
+      if (best < 0) return false;
+      const o = objs[best], was = objName(o) + (o.lying ? ' (lying down)' : '');
+      o.lying = false; o.angle = 0; o.x = c[0]; o.y = c[1]; o.z = liftH;
+      held = best; heldDz = 0;
+      setChainState(best, HELD);
+      event(`Intook ${was} from the floor: it slid up into the claw`);
+      return true;
+    }
     function grab() {
       const c = clawPoint(), gripZ = liftH + clawGrip;
       let best = -1;
@@ -576,6 +609,28 @@
       },
 
       // Returns the robot's position pushed out of everything it can't move
+      // Squaring up on a wall: pushing into a Field Perimeter wall with a corner on it, the robot pivots
+      // on that corner until a face sits flush (the far corner keeps going at the blocked speed).
+      // Returns the heading change (rad). Same as game-sim.cpp's wallAlign().
+      wallAlign(x, y, h, blockedSpeed, dt) {
+        if (!(blockedSpeed > 0) || !(dt > 0)) return 0;
+        const TOUCH = 0.3, QUARTER = PI / 2;
+        let best = 0;
+        for (const [nx, ny] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          let touching = false;
+          for (const p of robotPolys(x, y, h)) for (const q of p) if (q[0] * nx + q[1] * ny >= half - TOUCH) touching = true;
+          if (!touching) continue;
+          // Heading error to the nearest square-on angle (front, back or a side flush with this wall)
+          const wallH = Math.atan2(nx, ny);
+          let e = (h - wallH) % QUARTER;
+          if (e > QUARTER / 2) e -= QUARTER;
+          if (e < -QUARTER / 2) e += QUARTER;
+          if (Math.abs(e) < 0.002) continue;
+          const turn = Math.min(Math.abs(e), blockedSpeed / Math.max(robotWidth / 2, 0.5) * dt);  // pivoting on a corner: lever ~ half the width
+          if (turn > Math.abs(best)) best = -Math.sign(e) * turn;
+        }
+        return best;
+      },
       resolveRobot(x, y, h) {
         const contact = [];
         const boxes = loaderBoxes();
@@ -620,6 +675,8 @@
       step(nowMs, x, y, h, input) {
         const dt = lastStepMs ? Math.max(0, (nowMs - lastStepMs) / 1000) : 0;
         lastStepMs = nowMs;
+        // Robot speed at its edge (driving plus turning, ~6 in out): what decides if a Pin tips over
+        const hitSpeed = dt > 0 ? (Math.hypot(x - robotX, y - robotY) + Math.abs(h - robotH) * 6) / dt : 0;
         now = nowMs; robotX = x; robotY = y; robotH = h;
         if (periodOver) {
           liftFallV = Math.min(LIFT_FALL_MAX, liftFallV + LIFT_FALL_ACCEL * dt);
@@ -629,6 +686,7 @@
           if (input.clawOpen && !clawWasOpen && held >= 0) release();
           // Piston claw: grabs only at the moment it closes. Ratchet claw: while closed and empty, its
           // rollers take whatever comes into reach, even while driving, and center it like a grab
+          if (!input.clawOpen && held < 0 && clawType === 'ratchet') intake();
           if (!input.clawOpen && held < 0 && (clawWasOpen || clawType === 'ratchet')) grab();
           clawWasOpen = input.clawOpen;
         }
@@ -651,11 +709,14 @@
             let c = subCircles(o);
             const rad = objRadius(o);
             let any = false;
+            let knocked = false;
             for (let k = 0; k < c.length; k++) {
               for (const p of polys) {
                 const push = circlePoly(p, c[k][0], c[k][1], rad);
+                if (push && knockOver(o, push, hitSpeed)) { c = subCircles(o); any = false; knocked = true; break; }
                 if (push) { moveObj(o, push[0], push[1], c[k][2]); c = subCircles(o); any = true; }
               }
+              if (knocked) break;
             }
             if (!any) break;
           }

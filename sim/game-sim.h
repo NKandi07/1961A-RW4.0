@@ -60,6 +60,8 @@ void start(double x, double y, double heading_rad);
 // Pushes the robot out of walls, Field Elements and Scoring Objects it can't move.
 // x, y are the robot's new position; returns true if anything blocked it
 bool resolveRobot(double& x, double& y, double heading_rad);
+// Heading change (rad) that squares the robot up on a wall it's pushing into at an angle
+double wallAlign(double x, double y, double h, double blocked_speed, double dt);
 // Mechanisms, Scoring Objects being pushed, Loaders and Toggles
 void step(double now_ms, double x, double y, double heading_rad, const MechInputs& in);
 
