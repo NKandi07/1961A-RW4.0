@@ -30,13 +30,20 @@
       while (lo <= hi) { const mid = (lo + hi) >> 1; if (list[mid][0] <= sample) { found = mid; lo = mid + 1; } else hi = mid - 1; }
       return found < 0 ? null : list[found];
     }
+    let indexedFrames = 0, indexedToggles = 0;
     function index_(data) {
-      objTrack = []; toggleTrack = [];
+      objTrack = []; toggleTrack = []; indexedFrames = 0; indexedToggles = 0;
       if (!data || !data.game) return;
       data.game.objects.forEach(() => objTrack.push([]));
-      for (const f of data.game.frames) objTrack[f[1]].push(f);
       field.toggles.forEach(() => toggleTrack.push([]));
-      for (const f of data.game.toggles) toggleTrack[f[1]].push(f);
+      indexMore(data);
+    }
+    // A live run's frames keep growing: index only the new ones
+    function indexMore(data) {
+      const fr = data.game.frames, tg = data.game.toggles;
+      while (objTrack.length < data.game.objects.length) objTrack.push([]);  // Match Loads add objects
+      for (; indexedFrames < fr.length; indexedFrames++) objTrack[fr[indexedFrames][1]].push(fr[indexedFrames]);
+      for (; indexedToggles < tg.length; indexedToggles++) toggleTrack[tg[indexedToggles][1]].push(tg[indexedToggles]);
     }
     function objectsAt(sample) {
       if (!SIM || !SIM.game) return [];
@@ -214,6 +221,15 @@
       for (const o of objectsAt(sample).sort((a, b) => a.z - b.z)) {
         if (o.state === 6) continue;
         const [cx, cy] = px(o.x, o.y);
+        if (!o.pin && o.lying) {
+          // A Cup on its side: a band along its length, opaque half toward its top
+          const a = o.angle * D2R, L = field.cup.height / 2, ux = Math.sin(a), uy = Math.cos(a), w = field.cup.diameter * 0.85 * scale;
+          ctx.save(); ctx.lineCap = 'butt';
+          line([[o.x - ux * L, o.y - uy * L], [o.x, o.y]], css(o.opaqueUp ? '--cup-clear' : '--cup-opaque'), w);
+          line([[o.x, o.y], [o.x + ux * L, o.y + uy * L]], css(o.opaqueUp ? '--cup-opaque' : '--cup-clear'), w);
+          ctx.restore();
+          continue;
+        }
         if (!o.pin) {
           ctx.beginPath(); ctx.arc(cx, cy, field.cup.diameter / 2 * scale, 0, 7);
           ctx.fillStyle = css(o.opaqueUp ? '--cup-opaque' : '--cup-clear'); ctx.fill();
@@ -361,6 +377,43 @@
       const camera = new T.PerspectiveCamera(42, 1, 1, 2000);
       camera.position.set(0, 150, 170);
       const controls = new T.OrbitControls(camera, renderer.domElement);
+      // Driver station: behind the middle of the red (left) wall, about 50 in up, looking across the field.
+      // A wide picture (4:3) with a wide lens, as far back as it takes to see the whole field.
+      let savedCam = null, driverOn = false;
+      const DRIVER_FOV = 58, DRIVER_UP = 56, DRIVER_ASPECT = 4 / 3;
+      function fitDriver() {
+        const H = half(), wall = 12, pts = [];
+        for (const x of [-H, H]) for (const y of [-H, H]) pts.push(P(x, y, 0));
+        for (const y of [-H, 0, H]) pts.push(P(H, y, wall * 2));  // Above the far wall too (stacks, lifted robots)
+        camera.clearViewOffset();
+        camera.fov = DRIVER_FOV; camera.updateProjectionMatrix();
+        const fits = () => {
+          camera.updateMatrixWorld();
+          return pts.every(p => { const q = p.clone().project(camera); return Math.abs(q.x) <= 0.98 && Math.abs(q.y) <= 0.94 && q.z < 1; });
+        };
+        for (let d = 6; d <= 240; d += 2) {
+          camera.position.copy(P(-H - d, 0, DRIVER_UP));
+          // Aim from the near wall to the far one: the first aim that fits everything, nearest the middle
+          for (const tx of [0, -0.1, 0.1, -0.2, 0.2, -0.3, 0.3, -0.45, 0.45]) {
+            controls.target.copy(P(tx * H, 0, 0)); camera.lookAt(controls.target);
+            if (fits()) return pts;
+          }
+        }
+        return pts;
+      }
+      function driverView(on) {
+        if (on && !savedCam) {
+          savedCam = { pos: camera.position.clone(), target: controls.target.clone(), fov: camera.fov };
+          driverOn = true; host3d.classList.add('driver'); size();
+          controls.enabled = false;
+        } else if (!on && savedCam) {
+          driverOn = false; host3d.classList.remove('driver');
+          camera.position.copy(savedCam.pos); controls.target.copy(savedCam.target); camera.fov = savedCam.fov; savedCam = null;
+          size();
+          controls.enabled = true;
+        }
+        controls.update(); dirty3d = true;
+      }
       controls.addEventListener('change', () => { dirty3d = true; });
       controls.maxPolarAngle = Math.PI / 2 - 0.05;
       controls.enableDamping = true;
@@ -656,8 +709,7 @@
         if (ghostLine) { scene.remove(ghostLine); ghostLine = null; }
         if (SIM && SIM.game) {
           meshes = SIM.game.objects.map(o => { const d = { pin: o[0] === 1, bottom: o[1], top: o[2], opaqueUp: o[3] === 1 }; const m = d.pin ? makePin(d) : makeCup(d); m.visible = false; scene.add(m); return m; });
-          pathLine = new T.Line(new T.BufferGeometry().setFromPoints(SIM.samples.map(s => P(s[1], s[2], 0.3))), new T.LineBasicMaterial({ color: css('--true') }));
-          scene.add(pathLine);
+          if (!SIM.live) { pathLine = new T.Line(new T.BufferGeometry().setFromPoints(SIM.samples.map(s => P(s[1], s[2], 0.3))), new T.LineBasicMaterial({ color: css('--true') })); scene.add(pathLine); }
         }
         if (ghost) {
           ghostLine = new T.Line(new T.BufferGeometry().setFromPoints(ghost.samples.map(s => P(s[1], s[2], 0.25))), new T.LineBasicMaterial({ color: css('--ghost') }));
@@ -667,6 +719,11 @@
       }
       function update() {
         if (built !== SIM) rebuild();
+        // A live run's Match Loads: meshes for the new objects
+        if (SIM && SIM.game) for (let id = meshes.length; id < SIM.game.objects.length; id++) {
+          const o = SIM.game.objects[id], d = { pin: o[0] === 1, bottom: o[1], top: o[2], opaqueUp: o[3] === 1 };
+          const m = d.pin ? makePin(d) : makeCup(d); m.visible = false; scene.add(m); meshes.push(m);
+        }
         const s = SIM ? SIM.samples[index] : null;
         const pose = s ? [s[1], s[2], s[3]] : preview ? [preview.x, preview.y, preview.heading] : [0, 0, 0];
         robot.position.copy(P(pose[0], pose[1], 0));
@@ -683,13 +740,36 @@
           if (o.lying) {
             const a = o.angle * D2R;
             m.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), P(Math.sin(a), Math.cos(a), 0).normalize());
-            m.position.copy(P(o.x - Math.sin(a) * pin.height / 2, o.y - Math.cos(a) * pin.height / 2, pin.lying_radius));
+            const len3 = o.pin ? pin.height : field.cup.height, rest3 = o.pin ? pin.lying_radius : field.cup.diameter * 0.425;
+            m.position.copy(P(o.x - Math.sin(a) * len3 / 2, o.y - Math.cos(a) * len3 / 2, rest3));
           } else { m.quaternion.identity(); m.position.copy(P(o.x, o.y, o.z)); }
         }
         meshes.forEach((m, id) => { if (!visible.has(id)) m.visible = false; });
         toggleMeshes.forEach((pv, i) => { pv.userData.spin.rotation.x = pv.userData.base + (SIM ? toggleAngle(i, index) : 0) * D2R; });
       }
-      function size() { const w = host3d.clientWidth || 560; renderer.setPixelRatio(pixelRatio()); renderer.setSize(w, w, false); camera.aspect = 1; camera.updateProjectionMatrix(); dirty3d = true; }
+      function size() {
+        const w = host3d.clientWidth || 560;
+        renderer.setPixelRatio(pixelRatio());
+        if (driverOn) {
+          // Fit the whole field across the width, then keep only the rows the field covers (a crop of
+          // the same picture, so nothing is stretched): no empty bands above and below
+          const full = Math.round(w / DRIVER_ASPECT);
+          camera.aspect = w / full;
+          const pts = fitDriver();
+          const ys = pts.map(p => p.clone().project(camera).y);
+          const yMax = Math.min(1, Math.max(...ys) + 0.04), yMin = Math.max(-1, Math.min(...ys) - 0.04);
+          const y0 = Math.max(0, Math.floor((1 - yMax) / 2 * full)), h = Math.min(full - y0, Math.ceil((yMax - yMin) / 2 * full));
+          camera.setViewOffset(w, full, 0, y0, w, h);
+          renderer.setSize(w, h, false);
+          host3d.style.aspectRatio = w + ' / ' + h;
+        } else {
+          camera.clearViewOffset();
+          host3d.style.aspectRatio = '';
+          renderer.setSize(w, w, false);
+          camera.aspect = 1; camera.updateProjectionMatrix();
+        }
+        dirty3d = true;
+      }
       // Draws only when the replay moved or the camera did (it used to redraw every frame, even idle);
       // in low power, at most 30 times a second
       let running = false, lastDraw = 0;
@@ -699,7 +779,7 @@
         if ((dirty3d || camMoved) && (!lowPower || ts - lastDraw >= 33)) { update(); renderer.render(scene, camera); dirty3d = false; lastDraw = ts; }
         requestAnimationFrame(loop);
       }
-      three = { size, start() { dirty3d = true; if (!running) { running = true; requestAnimationFrame(loop); } } };
+      three = { size, driverView, start() { dirty3d = true; if (!running) { running = true; requestAnimationFrame(loop); } } };
     }
 
     function draw() { dirty3d = true; if (!mode3d) draw2d(); }
@@ -715,6 +795,14 @@
       resize,
       setField(f, m) { field = f; mech = m; draw(); },
       setData(data, previous) { SIM = data; ghost = previous || null; index_(data); index = data ? 0 : 0; draw(); },
+      // A run in progress (driving practice): show its latest moment, indexing only what's new
+      setLive(data) {
+        if (SIM !== data) { SIM = data; ghost = null; index_(data); } else indexMore(data);
+        index = Math.max(0, data.samples.length - 1);
+        draw();
+      },
+      // Driver station camera in the 3D view (needs the 3D view open)
+      setDriverView(on) { if (three) three.driverView(on); },
       setGhost(previous) { ghost = previous || null; draw(); },
       setPreview(p) { preview = p; if (!SIM) draw(); },
       clearRun() { SIM = null; objTrack = []; toggleTrack = []; draw(); },

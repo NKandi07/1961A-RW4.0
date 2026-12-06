@@ -277,7 +277,9 @@
       if (++loopCount > 2e6) throw new Error('A loop ran 2,000,000 times without wait(). On the robot this freezes every other task: add wait(10, msec) inside the loop.');
     }
 
-    async function run(onProgress, shouldStop) {
+    // pace (driving practice): returns real milliseconds since the run started; the robot's time is
+    // held back so it never runs ahead of the real clock
+    async function run(onProgress, shouldStop, pace) {
       let spins = 0, lastYield = Date.now();
       while (!finished) {
         if (shouldStop && shouldStop()) { finished = 'stopped by you'; break; }
@@ -289,6 +291,14 @@
         }
         if (best < 0) { finished = 'every thread ended'; break; }
         const e = queue[best];
+        if (pace && recording) {
+          while (e.wake - recordStart > pace()) {
+            if (shouldStop && shouldStop()) break;
+            await new Promise(r => setTimeout(r, Math.max(1, Math.min(30, e.wake - recordStart - pace()))));
+            lastYield = Date.now();
+          }
+          if (shouldStop && shouldStop()) { finished = 'stopped by you'; break; }
+        }
         if (e.wake > now) advanceTo(e.wake);
         if (finished) break;
         queue.splice(best, 1);
@@ -388,6 +398,11 @@
         }
         recordSample();
       },
+      truePose: () => ({ x: trueX, y: trueY, h: trueH * 180 / PI }),
+      // Ending a period's code: every thread started from here on (threadMark) is stopped, and the motors
+      threadMark: () => nextThreadId,
+      interruptSince(mark) { for (const t of threads) if (t.id >= mark && t !== current && !t.done) interrupt(t); },
+      stopMotors() { for (const m of motors.values()) { m.mode = 0; m.command = 0; m.stop_mode = 0; } },
       result(name) {
         let maxError = 0, maxErrorT = 0;
         for (const s of samples) { const e = Math.hypot(s[4] - s[1], s[5] - s[2]); if (e > maxError) { maxError = e; maxErrorT = s[0]; } }

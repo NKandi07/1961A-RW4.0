@@ -397,6 +397,15 @@ const SIM = /*SIM_DATA*/null;
     for (const o of objs) {
       if (o.state === 6) continue;  // Waiting higher up in a Loader tube
       const [cx, cy] = px(o.x, o.y);
+      if (!o.pin && o.lying) {
+        // A Cup on its side: a band along its length, opaque half toward its top
+        const a = o.angle * D2R, L = F.cup.height / 2, ux = Math.sin(a), uy = Math.cos(a), w = F.cup.diameter * 0.85 * scale;
+        ctx.save(); ctx.lineCap = 'butt';
+        line([[o.x - ux * L, o.y - uy * L], [o.x, o.y]], css(o.opaqueUp ? '--cup-clear' : '--cup-opaque'), w);
+        line([[o.x, o.y], [o.x + ux * L, o.y + uy * L]], css(o.opaqueUp ? '--cup-opaque' : '--cup-clear'), w);
+        ctx.restore();
+        continue;
+      }
       if (!o.pin) {
         ctx.beginPath(); ctx.arc(cx, cy, F.cup.diameter / 2 * scale, 0, Math.PI * 2);
         ctx.fillStyle = css(o.opaqueUp ? '--cup-opaque' : '--cup-clear'); ctx.fill();
@@ -683,7 +692,8 @@ const SIM = /*SIM_DATA*/null;
         if (o.lying) {
           const a = o.angle * D2R, dir = P(Math.sin(a), Math.cos(a), 0).normalize();
           m.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), dir);
-          m.position.copy(P(o.x - Math.sin(a) * pin.height / 2, o.y - Math.cos(a) * pin.height / 2, pin.lying_radius));
+          const len3 = o.pin ? pin.height : F.cup.height, rest3 = o.pin ? pin.lying_radius : F.cup.diameter * 0.425;
+          m.position.copy(P(o.x - Math.sin(a) * len3 / 2, o.y - Math.cos(a) * len3 / 2, rest3));
         } else {
           m.quaternion.identity();
           m.position.copy(P(o.x, o.y, o.z));

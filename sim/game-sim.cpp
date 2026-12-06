@@ -84,6 +84,9 @@ double knock_speed = 18;  // in/s: a standing Pin on its own hit faster than thi
 // the floor within reach is pulled in, stood up and slid up into the claw
 const double INTAKE_MAX_LIFT = 1.0;
 double cup_h = 6.48, cup_r = 1.58;
+// A Cup lying on its side: a little narrower than its rim on average (the waist), along its length
+double cupLyingR() { return cup_r * 0.85; }
+double cupLyingHalf() { return cup_h / 2 - cup_r * 0.85; }
 double goal_r = 2.9;
 double loader_depth = 3.74, loader_width = 4.02, loader_collision_depth = 1.2;
 double toggle_len = 25.99, toggle_set_tol = 12;
@@ -182,7 +185,7 @@ V2 robotPoint(double lx, double ly) {
 // Returns false if they don't overlap.
 bool circlePoly(const V2* poly, int n, V2 c, double r, V2& push) {
   V2 center = {0, 0};
-  for (int i = 0; i < n; i++) center = center + poly[i] * (1.0 / n);
+  for (int i = 0; i < n; i++) center = center + V2{poly[i].x / n, poly[i].y / n};  // Divide like Route Lab
   bool inside = true;
   double best_sep = -1e9;
   V2 best_normal = {0, 0};
@@ -194,7 +197,7 @@ bool circlePoly(const V2* poly, int n, V2 c, double r, V2& push) {
     V2 normal = {e.y, -e.x};
     double l = len(normal);
     if (l < 1e-12) continue;
-    normal = normal * (1.0 / l);
+    normal = V2{normal.x / l, normal.y / l};
     if (dot(normal, a - center) < 0) normal = normal * -1.0;
     double sep = dot(c - a, normal);
     if (sep > 0) inside = false;
@@ -207,7 +210,7 @@ bool circlePoly(const V2* poly, int n, V2 c, double r, V2& push) {
   if (inside) { push = best_normal * (r - best_sep); return true; }
   double d = std::sqrt(closest_d2);
   if (d >= r) return false;
-  V2 dir = d > 1e-9 ? (c - closest) * (1.0 / d) : best_normal;
+  V2 dir = d > 1e-9 ? V2{(c.x - closest.x) / d, (c.y - closest.y) / d} : best_normal;
   push = dir * (r - d);
   return true;
 }
@@ -256,8 +259,10 @@ std::vector<Poly> loaderBoxes() {
 // ============================================================================
 // SCORING OBJECTS
 // ============================================================================
-double objHeight(const Obj& o) { return o.lying ? 2 * lying_r : (o.pin ? pin_h : cup_h); }
-double objRadius(const Obj& o) { return o.pin ? (o.lying ? lying_r : pin_r) : cup_r; }
+double lyingRadius(const Obj& o) { return o.pin ? lying_r : cupLyingR(); }
+double lyingHalfLen(const Obj& o) { return o.pin ? lying_half : cupLyingHalf(); }
+double objHeight(const Obj& o) { return o.lying ? 2 * lyingRadius(o) : (o.pin ? pin_h : cup_h); }
+double objRadius(const Obj& o) { return o.lying ? lyingRadius(o) : (o.pin ? pin_r : cup_r); }
 
 int rootOf(int i) { while (objs[i].below >= 0) i = objs[i].below; return i; }
 int topOf(int i) { while (objs[i].above >= 0) i = objs[i].above; return i; }
@@ -284,7 +289,7 @@ int subCircles(const Obj& o, V2* centers, double* offsets) {
   if (!o.lying) { centers[0] = {o.x, o.y}; offsets[0] = 0; return 1; }
   V2 u = compass(o.angle);
   for (int k = 0; k < 3; k++) {
-    offsets[k] = (k - 1) * lying_half;
+    offsets[k] = (k - 1) * lyingHalfLen(o);
     centers[k] = V2{o.x, o.y} + u * offsets[k];
   }
   return 3;
@@ -324,7 +329,7 @@ void resolveStatics(int i) {
         V2 d = c[k] - V2{g.x, g.y};
         double dist = len(d), min_d = goal_r + r;
         if (dist < min_d) {
-          V2 dir = dist > 1e-9 ? d * (1.0 / dist) : V2{1, 0};
+          V2 dir = dist > 1e-9 ? V2{d.x / dist, d.y / dist} : V2{1, 0};
           moveObj(o, dir * (min_d - dist), off[k]);
           n = subCircles(o, c, off);
         }
@@ -334,7 +339,7 @@ void resolveStatics(int i) {
         V2 d = c[k] - V2{objs[l.current].x, objs[l.current].y};
         double dist = len(d), min_d = pin_r + r;
         if (dist < min_d) {
-          V2 dir = dist > 1e-9 ? d * (1.0 / dist) : V2{1, 0};
+          V2 dir = dist > 1e-9 ? V2{d.x / dist, d.y / dist} : V2{1, 0};
           moveObj(o, dir * (min_d - dist), off[k]);
           n = subCircles(o, c, off);
         }
@@ -367,7 +372,7 @@ void resolvePairs() {
             V2 d = ca[p] - cb[q];
             double dist = len(d), min_d = ra + rb;
             if (dist >= min_d) continue;
-            V2 dir = dist > 1e-9 ? d * (1.0 / dist) : V2{1, 0};
+            V2 dir = dist > 1e-9 ? V2{d.x / dist, d.y / dist} : V2{1, 0};  // Divide like Route Lab, so both round alike
             double depth = (min_d - dist) / 2;
             moveObj(a, dir * depth, oa[p]);
             moveObj(b, dir * -depth, ob[q]);
@@ -590,21 +595,37 @@ V2 clawPoint() { return robotPoint(claw_x, claw_y); }
 double distToObj(const Obj& o, V2 p) {
   if (!o.lying) return len(p - V2{o.x, o.y});
   V2 u = compass(o.angle);
-  V2 a = V2{o.x, o.y} - u * (lying_half + lying_r), b = V2{o.x, o.y} + u * (lying_half + lying_r);
+  double L = lyingHalfLen(o) + lyingRadius(o);
+  V2 a = V2{o.x, o.y} - u * L, b = V2{o.x, o.y} + u * L;
   V2 e = b - a;
   double t = std::max(0.0, std::min(1.0, dot(p - a, e) / dot(e, e)));
   return len(p - (a + e * t));
 }
 
-// A standing Pin on its own, hit faster than knock_speed, tips over away from the robot
+// Knocking over: a standing Pin, Cup or stack on the floor, hit fast enough, tips over away from the
+// robot. Taller for its base tips easier: the speed needed is knock_speed (for a lone Pin) scaled by
+// sqrt((base radius / height) / (Pin's)). Each piece lands lying where it was along the stack's length,
+// and the stack comes apart. Same as Route Lab's knockOver().
 bool knockOver(Obj& o, V2 push, double speed) {
-  if (!o.pin || o.lying || o.above >= 0 || o.below >= 0 || o.state != FLOOR || speed < knock_speed) return false;
-  double a = std::atan2(push.x, push.y);
-  o.lying = true; o.angle = a; o.z = 0;
-  o.x += std::sin(a) * pin_h / 2; o.y += std::cos(a) * pin_h / 2;
-  o.dirty = true;
-  char text[160];
-  std::snprintf(text, sizeof(text), "Knocked over %s (hit at %.0f in/s)", objName(o).c_str(), speed);
+  if (o.lying || o.below >= 0 || o.state != FLOOR) return false;
+  std::vector<int> chain;
+  for (int k = o.id; k >= 0; k = objs[k].above) chain.push_back(k);
+  const Obj& top = objs[chain.back()];
+  double H = top.z + objHeight(top) - o.z;
+  double need = knock_speed * std::sqrt(((o.pin ? pin_r : cup_r) / H) / (pin_r / pin_h));
+  if (!(speed >= need)) return false;
+  double a = std::atan2(push.x, push.y), ux = std::sin(a), uy = std::cos(a);
+  double bx = o.x, by = o.y, bz = o.z;
+  std::string names;
+  std::vector<double> along;
+  for (int k : chain) { names += (names.empty() ? "" : " + ") + objName(objs[k]); along.push_back(objs[k].z - bz + objHeight(objs[k]) / 2); }
+  for (size_t i = 0; i < chain.size(); i++) {
+    Obj& c = objs[chain[i]];
+    c.above = -1; c.below = -1; c.lying = true; c.angle = a; c.z = 0; c.state = FLOOR; c.dirty = true;
+    c.x = bx + ux * along[i]; c.y = by + uy * along[i];
+  }
+  char text[220];
+  std::snprintf(text, sizeof(text), "Knocked over %s (hit at %.0f in/s, needs %.0f)", names.c_str(), speed, need);
   event(text);
   return true;
 }
@@ -639,6 +660,7 @@ void grab() {
   for (size_t i = 0; i < objs.size(); i++) {
     const Obj& o = objs[i];
     if (o.state == HIDDEN || o.state == HELD || o.state == IN_TUBE) continue;
+    if (!o.pin && o.lying) continue;  // A Cup on its side can't be grabbed
     if (distToObj(o, c) > claw_reach) continue;
     if (grip_z < o.z - 0.2 || grip_z > o.z + objHeight(o) + 0.2) continue;
     // The closest one; in a stack (same spot) the lowest, so the claw carries everything on it

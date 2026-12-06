@@ -26,7 +26,7 @@
     const r = deepMerge(state.robot, { settings: state.overrides.settings || {}, mechanisms: state.overrides.mechanisms || {} });
     return r;
   };
-  function setStatus(text, kind) { const s = $('saveStatus'); s.textContent = text; s.dataset.kind = kind || ''; }
+  function setStatus(text, kind) { const s = $('saveStatus'); if (s.textContent !== text) s.textContent = text; if (s.dataset.kind !== (kind || '')) s.dataset.kind = kind || ''; }
   function toast(text) { const t = $('toast'); t.textContent = text; t.hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, 2600); }
   async function copy(text, done) {
     try { await navigator.clipboard.writeText(text); toast(done); }
@@ -189,7 +189,7 @@
     state.dirty = true;
     setStatus('Editing…', '');
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(saveNow, 1200);
+    saveTimer = setTimeout(saveNow, state.lowPower ? 3000 : 1200);
   }
   async function saveNow() {
     clearTimeout(saveTimer);
@@ -208,9 +208,11 @@
     }
     // A route is saved as one database document, limited to 256 KB: make room by dropping the oldest
     // autosaved versions first, and only then the oldest of your save points
-    const bytes = () => new Blob([JSON.stringify(d)]).size;
-    while (bytes() > 200000 && d.history && d.history.length) d.history.shift();
-    while (bytes() > 240000 && d.saves && d.saves.length > 1) d.saves.shift();
+    // (the size is worked out once, then less each dropped entry: no re-measuring the whole route per entry)
+    const size = x => new Blob([JSON.stringify(x)]).size;
+    let total = size(d);
+    while (total > 200000 && d.history && d.history.length) total -= size(d.history.shift()) + 1;
+    while (total > 240000 && d.saves && d.saves.length > 1) total -= size(d.saves.shift()) + 1;
     state.saving = true; state.dirty = false;
     setStatus('Saving…', '');
     try {
@@ -420,14 +422,19 @@
   // Editor
   // ---------------------------------------------------------------------------
   function updateGutter() {
-    const n = $('code').value.split('\n').length;
+    // Line count without splitting the whole text; only the line numbers that changed are added or removed
+    const v = $('code').value;
+    let n = 1;
+    for (let i = v.indexOf('\n'); i >= 0; i = v.indexOf('\n', i + 1)) n++;
     const g = $('gutter');
-    if (g.childElementCount !== n) {
+    let have = g.childElementCount;
+    if (have < n) {
       const frag = document.createDocumentFragment();
-      for (let i = 1; i <= n; i++) frag.append(el('div', null, String(i)));
-      g.replaceChildren(frag);
-    }
-    g.scrollTop = $('code').scrollTop;
+      while (have < n) frag.append(el('div', null, String(++have)));
+      g.append(frag);
+    } else while (have > n) { g.lastElementChild.remove(); have--; }
+    const top = $('code').scrollTop;
+    if (g.scrollTop !== top) g.scrollTop = top;
   }
   // Highlights the route line that ran last at the replay's current moment
   let markedLine = 0;
@@ -838,7 +845,343 @@
   // ---------------------------------------------------------------------------
   // Wire up
   // ---------------------------------------------------------------------------
+  // ---------------------------------------------------------------------------
+  // Driving practice: drive the robot live from the red driver station (3D), Match (1:45) or
+  // Driver Skills (1:00), with keyboard and gamepad controls set in the Controls menu
+  // ---------------------------------------------------------------------------
+  const DRIVE_ACTIONS = [
+    ['forward', 'Drive forward', 'arcade'], ['back', 'Drive backward', 'arcade'], ['turnLeft', 'Turn left', 'arcade'], ['turnRight', 'Turn right', 'arcade'],
+    ['leftFwd', 'Left side forward', 'tank'], ['leftBack', 'Left side backward', 'tank'], ['rightFwd', 'Right side forward', 'tank'], ['rightBack', 'Right side backward', 'tank'],
+    ['liftUp', 'Cascade up'], ['liftDown', 'Cascade down'],
+    ['claw', 'Claw (intake / outtake)', 'one'], ['clawClose', 'Claw close (intake)', 'two'], ['clawOpen', 'Claw open (outtake)', 'two'],
+    ['roller', 'Toggles (spin flaps)'], ['rollerRev', 'Toggles backward'],
+    ['pinOnly', 'Next Match Load: Pin only'], ['pause', 'Pause / resume'], ['restart', 'Restart match'],
+  ];
+  // Actions that act once per press (the rest act while held)
+  const PRESS_ACTIONS = ['claw', 'clawClose', 'clawOpen', 'pinOnly', 'pause', 'restart'];
+  const DRIVE_DEFAULTS = {
+    style: 'arcade', driveSpeed: 1, turnSpeed: 0.7, clawMode: 'toggle', clawKeys: 'one',
+    keys: { forward: ['KeyW'], back: ['KeyS'], turnLeft: ['KeyA', 'ArrowLeft'], turnRight: ['KeyD', 'ArrowRight'],
+      leftFwd: ['KeyW'], leftBack: ['KeyS'], rightFwd: ['KeyI'], rightBack: ['KeyK'],
+      liftUp: ['ArrowUp'], liftDown: ['ArrowDown'], claw: ['KeyF'], clawClose: ['KeyF'], clawOpen: ['KeyC'],
+      roller: ['KeyR'], rollerRev: [], pinOnly: ['KeyG'], pause: ['KeyP'], restart: ['KeyL'] },
+    // Standard gamepad buttons: 0 A, 1 B, 2 X, 3 Y, 4 L1, 5 R1, 6 L2, 7 R2, 8 Back, 9 Start
+    pad: { liftUp: 5, liftDown: 7, claw: 0, clawClose: 0, clawOpen: 1, roller: 4, rollerRev: 6, pinOnly: 2, pause: 9, restart: 8 },
+  };
+  const driveCfg = (() => {
+    const c = local('controls') || {}, keys = {};
+    // Older saves kept one key per action (a string) and other actions
+    const old = c.v === 2 ? (c.keys || {}) : {};
+    for (const a of Object.keys(DRIVE_DEFAULTS.keys)) keys[a] = Array.isArray(old[a]) ? old[a].slice() : DRIVE_DEFAULTS.keys[a].slice();
+    const pad = Object.assign({}, DRIVE_DEFAULTS.pad, c.v === 2 ? (c.pad || {}) : {});
+    return Object.assign({}, DRIVE_DEFAULTS, c.v === 2 ? c : {}, { v: 2, keys, pad });
+  })();
+  const saveDriveCfg = () => local('controls', driveCfg);
+  const keyName = code => !code ? '—' : code.replace(/^Key/, '').replace(/^Digit/, '').replace('ArrowUp', '↑').replace('ArrowDown', '↓').replace('ArrowLeft', '←').replace('ArrowRight', '→');
+  const keysName = list => (list && list.length ? list.map(keyName).join(' / ') : '—');
+  const padName = b => (b === undefined || b === null || b < 0) ? '—' : (['A', 'B', 'X', 'Y', 'L1', 'R1', 'L2', 'R2', 'Back', 'Start', 'L3', 'R3', 'Up', 'Down', 'Left', 'Right'][b] || 'Button ' + b);
+  // Is the action in use with the current drive style and claw setup?
+  const actionUsed = only => !only || only === driveCfg.style || only === driveCfg.clawKeys;
+  const held = new Set();
+  // The driver's wishes that persist between frames
+  const drv = { paused: false, restart: false, clawClosed: undefined, loadType: 'pin_cup', liveClaw: () => false };
+  let padPrev = [], capture = null;
+
+  // A press of a press-to-act action (key or gamepad button)
+  function drivePress(a) {
+    if (a === 'pause') { drv.paused = !drv.paused; held.clear(); return; }
+    if (a === 'restart') { drv.restart = true; state.driveStop = true; return; }
+    if (drv.paused) return;
+    if (a === 'pinOnly') drv.loadType = drv.loadType === 'pin' ? 'pin_cup' : 'pin';
+    else if (a === 'claw') { if (driveCfg.clawMode === 'hold') drv.clawClosed = true; else drv.clawClosed = !(drv.clawClosed !== undefined ? drv.clawClosed : drv.liveClaw()); }
+    else if (a === 'clawClose') drv.clawClosed = true;
+    else if (a === 'clawOpen') drv.clawClosed = false;
+  }
+  function driveRelease(a) {
+    if (a === 'claw' && driveCfg.clawMode === 'hold' && driveCfg.clawKeys === 'one') drv.clawClosed = false;
+  }
+  // Gamepad buttons: new presses and releases (polled every frame and every robot step)
+  function pollPad() {
+    const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
+    const pad = pads[0];
+    if (!pad) return null;
+    pad.buttons.forEach((b, i) => {
+      for (const a of PRESS_ACTIONS) {
+        if (driveCfg.pad[a] !== i || !actionUsed((DRIVE_ACTIONS.find(x => x[0] === a) || [])[2])) continue;
+        if (b.pressed && !padPrev[i]) drivePress(a);
+        if (!b.pressed && padPrev[i]) driveRelease(a);
+      }
+      padPrev[i] = b.pressed;
+    });
+    return pad;
+  }
+
+  // The driver's controls right now, for the robot (runner.js driveRun)
+  function driveInput() {
+    const pad = pollPad();
+    if (drv.paused) return { left: 0, right: 0, paused: true, clawClosed: drv.clawClosed, loadType: drv.loadType };
+    const k = a => (driveCfg.keys[a] || []).some(c => held.has(c));
+    const dz = v => (Math.abs(v) < 0.08 ? 0 : v);
+    const btn = a => !!(pad && driveCfg.pad[a] >= 0 && pad.buttons[driveCfg.pad[a]] && pad.buttons[driveCfg.pad[a]].pressed);
+    let left = 0, right = 0;
+    if (driveCfg.style === 'tank') {
+      left = (k('leftFwd') ? 1 : 0) - (k('leftBack') ? 1 : 0);
+      right = (k('rightFwd') ? 1 : 0) - (k('rightBack') ? 1 : 0);
+      if (pad) { left += dz(-pad.axes[1] || 0); right += dz(-(pad.axes[3] || 0)); }
+      left *= driveCfg.driveSpeed; right *= driveCfg.driveSpeed;
+    } else {
+      let f = (k('forward') ? 1 : 0) - (k('back') ? 1 : 0), t = (k('turnRight') ? 1 : 0) - (k('turnLeft') ? 1 : 0);
+      if (pad) { f += dz(-pad.axes[1] || 0); t += dz(pad.axes[2] || 0); }
+      f = Math.max(-1, Math.min(1, f)) * driveCfg.driveSpeed; t = Math.max(-1, Math.min(1, t)) * driveCfg.turnSpeed;
+      left = f + t; right = f - t;
+      const m = Math.max(1, Math.abs(left), Math.abs(right)); left /= m; right /= m;
+    }
+    return { left, right, paused: false, liftUp: k('liftUp') || btn('liftUp'), liftDown: k('liftDown') || btn('liftDown'),
+      // "Toggles" spins the way that flips them (reverse, as in toggle.spinFor(reverse, ...)); "backward" the other way
+      rollerRev: k('roller') || btn('roller'), rollerFwd: k('rollerRev') || btn('rollerRev'),
+      clawClosed: drv.clawClosed, loadType: drv.loadType };
+  }
+  // The used action a key belongs to, if any
+  function keyActions(code) { return DRIVE_ACTIONS.filter(([a, , only]) => actionUsed(only) && (driveCfg.keys[a] || []).includes(code)).map(x => x[0]); }
+
+  // Routes that can run the Autonomous Period first: each Match route's start function, and its other
+  // functions without parameters (a route can hold several autons)
+  function autonChoices() {
+    const out = [];
+    for (const r0 of state.routes || []) {
+      const r = state.draft && state.draft.id === r0.id ? state.draft : r0;
+      if (r.mode === 'skills' || !r.code) continue;
+      let names = [];
+      try { names = window.RWTranslate.splitFunctions(r.code).filter(f => new RegExp('void\\s+' + f.name + '\\s*\\(\\s*(?:void\\s*)?\\)').test(f.text)).map(f => f.name); } catch (e) { names = []; }
+      if (r.entry) names = [r.entry].concat(names.filter(n => n !== r.entry));
+      for (const fn of names) out.push({ value: r.id + '::' + fn, route: r.name, fn, main: fn === r.entry, r });
+    }
+    return out;
+  }
+  function fillAutonChoices() {
+    const sel = $('driveAuton'), keep = sel.value || local('driveAuton') || '';
+    sel.replaceChildren();
+    const none = el('option', null, 'None (driver control only, 1:45)'); none.value = ''; sel.append(none);
+    let group = null, groupName = null;
+    for (const c of autonChoices()) {
+      if (c.route !== groupName) { group = document.createElement('optgroup'); group.label = c.route; groupName = c.route; sel.append(group); }
+      const o = el('option', null, c.fn + '()' + (c.main ? ' (start function)' : '')); o.value = c.value; group.append(o);
+    }
+    sel.value = [...sel.options].some(o => o.value === keep) ? keep : '';
+    $('driveAutonWrap').hidden = $('driveMode').value === 'skills';
+  }
+  function chosenAuton() {
+    if ($('driveMode').value === 'skills' || !$('driveAuton').value) return null;
+    const c = autonChoices().find(x => x.value === $('driveAuton').value);
+    if (!c) return null;
+    return { name: c.route + ' ' + c.fn + '()', entry: c.fn, code: c.r.code, shared: state.shared, alliance: c.r.alliance, start: c.r.start };
+  }
+
+  async function startDriving() {
+    if (state.running || state.driving) return;
+    readForm();
+    pause();
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    const mode = $('driveMode').value, auton = chosenAuton();
+    // The 3D view from the red driver station (the top view if 3D can't load)
+    const in3d = await setView(true);
+    if (in3d) { document.body.classList.add('driving3d'); viewer.setDriverView(true); $('drivePanel').scrollIntoView({ block: 'start' }); }
+    state.driving = true; state.driveStop = false;
+    held.clear();
+    Object.assign(drv, { paused: false, restart: false, clawClosed: undefined, loadType: 'pin_cup' });
+    $('driveStart').textContent = 'Stop'; $('runBtn').disabled = true;
+    $('driveHud').textContent = 'Starting…';
+    let live = null, game = null, raf = 0, lastDraw = 0, lastHud = '', phase = auton ? 'auton' : 'driver';
+    // Countdown: 3, 2, 1, GO! (with beeps), then the clock starts
+    let countdownLeft = () => 0, shownCount = null, goUntil = 0, audio = null;
+    function beep(freq, ms) {
+      try {
+        audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+        const o = audio.createOscillator(), g = audio.createGain();
+        o.frequency.value = freq; o.type = 'square';
+        g.gain.setValueAtTime(0.06, audio.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + ms / 1000);
+        o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + ms / 1000);
+      } catch (e) { /* no sound */ }
+    }
+    function updateCountdown(ts) {
+      const box = $('countdown'), left = countdownLeft();
+      let show = null;
+      if (left > 0) show = String(Math.ceil(left / 1000));
+      else if (shownCount && shownCount !== 'GO!' && shownCount !== '') { show = 'GO!'; goUntil = ts + 700; }
+      else if (shownCount === 'GO!' && ts < goUntil) show = 'GO!';
+      else show = '';
+      if (show === shownCount) return;
+      shownCount = show;
+      box.hidden = !show;
+      if (!show) return;
+      box.textContent = show; box.classList.toggle('go', show === 'GO!');
+      box.classList.remove('pop'); void box.offsetWidth; box.classList.add('pop');
+      if (!drv.paused) beep(show === 'GO!' ? 880 : 440, show === 'GO!' ? 450 : 180);
+    }
+    // Scoreboard: Match: each Alliance's score. Driver Skills: the points from the red Quadrants and the
+    // blue Quadrants, with the total (and the Midfield's part) under the clock.
+    const setText = (id, t) => { const e = $(id); if (e.textContent !== t) e.textContent = t; };
+    function updateScoreboard() {
+      const s = lastSample();
+      if (!s || !game) return;
+      const end = phase === 'auton' ? 15 : (mode === 'skills' ? 60 : (auton ? 120 : 105)), left = Math.max(0, end - s[0]);
+      const sc = game.scoreNow();
+      setText('sbTime', `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`);
+      setText('sbPeriod', drv.paused ? 'PAUSED' : mode === 'skills' ? 'DRIVER SKILLS' : phase === 'auton' ? 'AUTONOMOUS' : 'DRIVER CONTROL');
+      $('scoreboard').classList.toggle('paused', drv.paused);
+      if (mode === 'skills') {
+        const b = sc.bySide || { red: 0, blue: 0, mid: 0 };
+        setText('sbRedLabel', 'RED SIDE'); setText('sbBlueLabel', 'BLUE SIDE');
+        setText('sbRed', String(b.red)); setText('sbBlue', String(b.blue));
+        setText('sbSub', `TOTAL ${sc.skills}` + (b.mid ? ` · MIDFIELD ${b.mid}` : ''));
+      } else {
+        setText('sbRedLabel', 'RED'); setText('sbBlueLabel', 'BLUE');
+        setText('sbRed', String(sc.red)); setText('sbBlue', String(sc.blue));
+        const lead = sc.red === sc.blue ? 'TIED' : (sc.red > sc.blue ? 'RED +' + (sc.red - sc.blue) : 'BLUE +' + (sc.blue - sc.red));
+        setText('sbSub', lead);
+      }
+    }
+    $('scoreboard').hidden = false;
+    const lastSample = () => live && live.samples[live.samples.length - 1];
+    drv.liveClaw = () => { const s = lastSample(); return !!(s && s[14]); };
+    const frame = ts => {
+      if (!state.driving) return;
+      raf = requestAnimationFrame(frame);  // First, so a drawing error can't stop the loop
+      pollPad();  // Pause / restart work while the robot's clock is held
+      updateCountdown(ts);
+      if (live && (!state.lowPower || ts - lastDraw >= 33)) {
+        lastDraw = ts;
+        viewer.setLive(live);
+        const s = lastSample(), end = phase === 'auton' ? 15 : (mode === 'skills' ? 60 : (auton ? 120 : 105)), left = Math.max(0, end - s[0]);
+        const sc = game.scoreNow(), m = Math.floor(left / 60), sec = Math.floor(left % 60), ml = game.loadsLeft();
+        const hud = (drv.paused ? 'PAUSED (P to resume) · ' : '') + (phase === 'auton' ? 'AUTONOMOUS ' : (auton ? 'DRIVER ' : '')) + `${m}:${String(sec).padStart(2, '0')} left · ` +
+          (mode === 'skills' ? `${sc.skills} pts` : `red ${sc.red} – blue ${sc.blue}`) + ` · lift ${fmt(s[13], 1)}″ · claw ${s[14] ? 'closed' : 'open'}` +
+          ` · next load: ${drv.loadType === 'pin' ? 'Pin only (G)' : 'Pin + Cup'} (${ml.red + ml.blue} Pins, ${ml.cups} Cups left)`;
+        if (hud !== lastHud) { $('driveHud').textContent = hud; lastHud = hud; updateScoreboard(); }
+      }
+    };
+    raf = requestAnimationFrame(frame);
+    try {
+      const d = state.draft;
+      const result = await window.RWRunner.driveRun({
+        robot: robotForRuns(), field: state.field, realistic: $('realistic').checked, seed: Math.max(1, Math.round(+$('seed').value || 1)),
+        mode, alliance: d ? d.alliance : 'red', start: d ? d.start : { x: -35, y: -60, heading: 0 },
+        input: driveInput, isPaused: () => drv.paused, shouldStop: () => state.driveStop, auton,
+        onPhase: p => { phase = p; held.clear();  },
+        log: t => consoleLine(t),
+        countdownMs: 3000,
+        onStart: (l, g, c) => { live = l; live.live = true; game = g; if (c) countdownLeft = c.countdownLeft; },
+        onLoad: () => { drv.loadType = 'pin_cup'; },  // Pin only is for the next one
+      });
+      if (!drv.restart) {
+        state.prevRun = state.lastRun || state.prevRun;
+        state.lastRun = result;
+        viewer.setData(result, null);
+        setPlayback(result);
+        renderResults(result);
+        const sc = result.game.score;
+        consoleLine(`Driving practice (${mode === 'skills' ? 'Driver Skills' : auton ? auton.name + ' + driver control' : 'driver control'}) finished after ${fmt(Math.min(result.samples[result.samples.length - 1][0], result.limit), 2)} s. Score ${mode === 'skills' ? sc.skills + ' pts' : sc.red + '–' + sc.blue}. Press Play to watch it back.`, 'ok');
+      }
+    } catch (e) {
+      consoleLine('Driving practice stopped: ' + (e.message || e), 'err');
+    } finally {
+      cancelAnimationFrame(raf);
+      state.driving = false;
+      const again = drv.restart;
+      $('countdown').hidden = true;
+      if (!again) { document.body.classList.remove('driving3d'); $('scoreboard').hidden = true; viewer.setDriverView(false); }
+      $('driveStart').textContent = 'Start'; $('runBtn').disabled = false;
+      $('driveHud').textContent = 'Click Start, then drive: WASD, ↑↓ cascade, F claw, R toggles, P pause, L restart (Controls… to change).';
+      updateStopBtn();
+      if (again) setTimeout(startDriving, 0);
+    }
+  }
+
+  function renderControlsMenu() {
+    const box = $('controlsList');
+    box.replaceChildren();
+    for (const [a, label, only] of DRIVE_ACTIONS) {
+      if (!actionUsed(only)) continue;
+      const row = el('div', 'ctl-row');
+      row.append(el('span', null, label));
+      const keys = el('span', 'ctl-keys');
+      const capturing = capture && capture.a === a && capture.kind === 'key';
+      const kb = el('button', 'ctl-key', capturing ? (capture.add ? 'Press another…' : 'Press a key…') : keysName(driveCfg.keys[a]));
+      kb.type = 'button'; kb.title = 'Click, then press the key for this (Esc: no key)';
+      kb.addEventListener('click', () => { capture = { a, kind: 'key', add: false }; renderControlsMenu(); });
+      const add = el('button', 'ctl-key ctl-add', '+');
+      add.type = 'button'; add.title = 'Add another key for this';
+      add.addEventListener('click', () => { capture = { a, kind: 'key', add: true }; renderControlsMenu(); });
+      keys.append(kb, add);
+      row.append(keys);
+      if (only !== 'arcade' && only !== 'tank') {
+        const pb = el('button', 'ctl-key', capture && capture.a === a && capture.kind === 'pad' ? 'Press a button…' : padName(driveCfg.pad[a]));
+        pb.type = 'button'; pb.title = 'Click, then press the gamepad button for this';
+        pb.addEventListener('click', () => { capture = { a, kind: 'pad' }; renderControlsMenu(); pollPadCapture(); });
+        row.append(pb);
+      } else row.append(el('span', 'ctl-note', 'sticks'));
+      box.append(row);
+    }
+    $('ctlStyle').value = driveCfg.style;
+    $('ctlClawMode').value = driveCfg.clawMode; $('ctlClawKeys').value = driveCfg.clawKeys;
+    $('ctlClawMode').disabled = driveCfg.clawKeys === 'two';
+    $('ctlDrive').value = driveCfg.driveSpeed; $('ctlTurn').value = driveCfg.turnSpeed;
+    $('ctlTurnWrap').hidden = driveCfg.style === 'tank';
+    $('ctlPadNote').textContent = (driveCfg.style === 'tank' ? 'Gamepad: left stick drives the left side, right stick the right side.' : 'Gamepad: left stick forward/back, right stick left/right turns.') +
+      ' Match Loads go in on their own when the robot is near its empty Loader (Pin + Cup; the Pin-only key changes just the next one).';
+  }
+  function pollPadCapture() {
+    if (!capture || capture.kind !== 'pad') return;
+    const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
+    for (const p of pads) {
+      const i = p.buttons.findIndex(b => b.pressed);
+      if (i >= 0) { driveCfg.pad[capture.a] = i; capture = null; saveDriveCfg(); renderControlsMenu(); return; }
+    }
+    requestAnimationFrame(pollPadCapture);
+  }
+
+  function driveBind() {
+    $('driveBtn').addEventListener('click', () => { $('drivePanel').hidden = !$('drivePanel').hidden; if (!$('drivePanel').hidden) fillAutonChoices(); });
+    $('driveMode').addEventListener('change', fillAutonChoices);
+    $('driveAuton').addEventListener('change', () => local('driveAuton', $('driveAuton').value));
+    $('driveAuton').addEventListener('focus', () => { const v = $('driveAuton').value; fillAutonChoices(); $('driveAuton').value = v; });
+    $('driveStart').addEventListener('click', () => { if (state.driving) { drv.restart = false; state.driveStop = true; } else startDriving(); });
+    $('driveControls').addEventListener('click', () => { capture = null; renderControlsMenu(); $('controlsMenu').hidden = false; });
+    $('controlsClose').addEventListener('click', () => { capture = null; $('controlsMenu').hidden = true; });
+    $('controlsReset').addEventListener('click', () => { Object.assign(driveCfg, JSON.parse(JSON.stringify(DRIVE_DEFAULTS)), { v: 2 }); saveDriveCfg(); renderControlsMenu(); });
+    $('ctlStyle').addEventListener('change', () => { driveCfg.style = $('ctlStyle').value; saveDriveCfg(); renderControlsMenu(); });
+    $('ctlClawMode').addEventListener('change', () => { driveCfg.clawMode = $('ctlClawMode').value; saveDriveCfg(); renderControlsMenu(); });
+    $('ctlClawKeys').addEventListener('change', () => { driveCfg.clawKeys = $('ctlClawKeys').value; saveDriveCfg(); renderControlsMenu(); });
+    $('ctlDrive').addEventListener('input', () => { driveCfg.driveSpeed = +$('ctlDrive').value; saveDriveCfg(); });
+    $('ctlTurn').addEventListener('input', () => { driveCfg.turnSpeed = +$('ctlTurn').value; saveDriveCfg(); });
+    // Keys: captured first (before the editor's and playback's shortcuts) while driving or rebinding
+    window.addEventListener('keydown', e => {
+      if (capture && capture.kind === 'key') {
+        e.preventDefault(); e.stopImmediatePropagation();
+        const list = driveCfg.keys[capture.a];
+        if (e.code === 'Escape') { if (!capture.add) driveCfg.keys[capture.a] = []; }
+        else if (capture.add) { if (!list.includes(e.code)) list.push(e.code); }
+        else driveCfg.keys[capture.a] = [e.code];
+        saveDriveCfg(); capture = null; renderControlsMenu(); return;
+      }
+      if (!state.driving) return;
+      if (e.code === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); drv.restart = false; state.driveStop = true; return; }
+      const acts = keyActions(e.code);
+      if (!acts.length) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (!held.has(e.code) && !e.repeat) for (const a of acts) if (PRESS_ACTIONS.includes(a)) drivePress(a);
+      if (!drv.paused) held.add(e.code);
+    }, true);
+    window.addEventListener('keyup', e => {
+      if (!state.driving) return;
+      held.delete(e.code); e.preventDefault();
+      for (const a of keyActions(e.code)) driveRelease(a);
+    }, true);
+    window.addEventListener('blur', () => held.clear());
+  }
+
   function bind() {
+    driveBind();
     $('runBtn').addEventListener('click', run);
     $('stopBtn').addEventListener('click', stop);
     $('saveBtn').addEventListener('click', savePoint);
@@ -995,7 +1338,7 @@
     document.addEventListener('keydown', e => { if (e.code === 'Space' && e.target === document.body && state.lastRun) { e.preventDefault(); state.playing ? pause() : play(false); } });
   }
   async function setView(want3d) {
-    if (want3d && !window.THREE) { toast('The 3D view is still loading'); return; }
+    if (want3d && !window.THREE) { toast('The 3D view is still loading'); return false; }
     const on = await viewer.setView(want3d);
     $('view2d').setAttribute('aria-pressed', String(!on));
     $('view3d').setAttribute('aria-pressed', String(on));
@@ -1005,6 +1348,7 @@
     $('pinBubble').hidden = $('pinDot').hidden = on || !state.pin;
     if (!on && state.pin) placePin();
     if (state.lastRun) showIndex(+$('time').value);
+    return on;
   }
 
   async function boot() {
@@ -1022,7 +1366,7 @@
     viewer.setGridLock($('gridLockToggle').checked);
     // Autocomplete and parameter hints in the code editor (registered before bind() so it sees keys first)
     window.RWHighlight.create({ textarea: $('code'), host: document.querySelector('.editor'), robot: () => state.robot, shared: () => state.shared });
-    window.RWComplete.create({ textarea: $('code'), host: document.querySelector('.editor'), robot: () => state.robot, shared: () => state.shared });
+    window.RWComplete.create({ textarea: $('code'), host: document.querySelector('.editor'), robot: () => state.robot, shared: () => state.shared, lowPower: () => state.lowPower });
     bind();
     renderRobotSummary();
     $('seedList').textContent = state.seeds.map(s => s.name).join(', ') || 'none';

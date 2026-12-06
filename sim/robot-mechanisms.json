@@ -36,9 +36,10 @@
     "name": "cascade",
     "port": 2,
     "inches_per_deg": 0.0082,
-    "max_height": 50,
+    "max_height": 35.75,
+    "max_height_note": "As high as the real cascade goes: enough to put a 6th Pin on an Alliance or neutral Goal (Pin, Cup, Pin, ... so 6 Scored Pin Halves, 60 points at most), not a 7th. The 6th Pin onto a 5.77 in neutral Goal needs 35.24 in; the 7th Pin's Cup onto a 3.25 in Alliance Goal would need 36.29 in. About 4360 deg of cascade motor.",
     "motor_rpm": 1090,
-    "speed_note": "Set on every cascade motor so spinToPosition at 100% velocity reaches the 50 in max in 1.0 s, close to linear for lower heights (25 in ~0.56 s, 10 in ~0.28 s; each move adds a little spin-up and settling). Remove motor_rpm to use the cartridge speed from robot-config.cpp.",
+    "speed_note": "Set on every cascade motor so spinToPosition at 100% velocity climbs about 50 in per second, close to linear (25 in ~0.56 s, 10 in ~0.28 s; each move adds a little spin-up and settling). Remove motor_rpm to use the cartridge speed from robot-config.cpp.",
     "estimate_note": "Fitted so the routes' release heights clear what they score on: 525 deg puts a Pin just over a 3.25 in Alliance Goal, 900 clears a Goal holding one Pin, and 1700 clears a Goal with a Pin + Cup + Pin. 400 deg clears the 3.25 in Loader opening."
   },
   "claw": {

@@ -12,7 +12,10 @@
 
   function createGame(field, mech, config) {
     mech = mech || {};
-    const cfg = { mode: config.mode || 'match', alliance: config.alliance || 'red' };
+    // driverPeriod: driving practice (the game has a Driver Controlled Period). withAuton: it starts with
+    // the 0:15 Autonomous Period, and Match Loads wait for driver control (SG11a)
+    const cfg = { mode: config.mode || 'match', alliance: config.alliance || 'red', driverPeriod: !!config.driverPeriod };
+    cfg.driverNow = cfg.driverPeriod && !config.withAuton;
     const f = field.field;
     const half = f.half ?? 70.2;
     const wallHeight = f.wall_height ?? 11.54;
@@ -25,6 +28,8 @@
     // the floor within reach is pulled in, stood up and slid up into the claw
     const INTAKE_MAX_LIFT = 1.0;
     const cupH = field.cup.height, cupR = field.cup.diameter / 2;
+    // A Cup lying on its side: a little narrower than its rim on average (the waist), along its length
+    const cupLyingR = cupR * 0.85, cupLyingHalf = cupH / 2 - cupR * 0.85;
     const goalR = field.goal_base.collision_radius;
     const loaderWidth = field.loader_shape.width, loaderCollisionDepth = field.loader_shape.collision_depth;
     const toggleLen = field.toggle_shape.length, toggleSetTol = field.toggle_shape.set_tolerance_deg;
@@ -33,7 +38,10 @@
     const points = {
       alliance_half: sc.alliance_pin_half, yellow_half: sc.yellow_pin_half, midfield: sc.robot_in_midfield,
       awp_halves: sc.awp.pin_halves, awp_goals: sc.awp.goals, awp_per_goal: sc.awp.halves_per_goal,
+      auton_bonus: sc.autonomous_bonus ?? 12, auton_bonus_tie: sc.autonomous_bonus_tie ?? 6,
     };
+    // A whole match (Autonomous then Driver Controlled): the score when the Autonomous Period ended
+    let autonScore = null;
 
     // Robot and mechanisms
     const r = mech.robot || {};
@@ -62,6 +70,9 @@
 
     // World
     const objs = [], goals = [], toggles = [], loaders = [], quadrants = [];
+    // What each object looks like, for the replay: one list that grows as Match Loads come in, so a live
+    // run's viewer sees new objects too
+    const objLooks = [];
     let held = -1, heldDz = 0, clawWasOpen = false, lastRollerDeg = 0, liftH = 0;
     // End of the period: every motor stops, so the cascade falls (its motors no longer hold it up).
     // Fall speed: from rest, LIFT_FALL_ACCEL in/s^2 up to LIFT_FALL_MAX in/s (estimates; friction slows it).
@@ -157,8 +168,9 @@
     }
 
     // ---- Scoring Objects ----
-    const objHeight = o => (o.lying ? 2 * lyingR : (o.pin ? pinH : cupH));
-    const objRadius = o => (o.pin ? (o.lying ? lyingR : pinR) : cupR);
+    const lyingRadius = o => (o.pin ? lyingR : cupLyingR), lyingHalfLen = o => (o.pin ? lyingHalf : cupLyingHalf);
+    const objHeight = o => (o.lying ? 2 * lyingRadius(o) : (o.pin ? pinH : cupH));
+    const objRadius = o => (o.lying ? lyingRadius(o) : (o.pin ? pinR : cupR));
     const rootOf = i => { while (objs[i].below >= 0) i = objs[i].below; return i; };
     const topOf = i => { while (objs[i].above >= 0) i = objs[i].above; return i; };
     const nestZ = (below, o) => (below.pin ? below.z + pinFlangeTop : below.z + cupH - pinNest);
@@ -171,7 +183,8 @@
     function subCircles(o) {
       if (!o.lying) return [[o.x, o.y, 0]];
       const [ux, uy] = compass(o.angle);
-      return [-1, 0, 1].map(k => [o.x + ux * k * lyingHalf, o.y + uy * k * lyingHalf, k * lyingHalf]);
+      const hl = lyingHalfLen(o);
+      return [-1, 0, 1].map(k => [o.x + ux * k * hl, o.y + uy * k * hl, k * hl]);
     }
     function moveObj(o, px, py, offset) {
       o.x += px; o.y += py;
@@ -291,7 +304,7 @@
       return toggle === 'yellow' ? ` (${g.quadrant} Toggle isn't set)` : ` (${g.quadrant} Toggle is ${toggle})`;
     }
     function computeScore(endOfMatch) {
-      const s = { red: 0, blue: 0, skills: 0, midfield: robotInMidfield(), perimeter: robotTouchingPerimeter(), awpHalves: 0, awpGoals: 0, lines: [] };
+      const s = { red: 0, blue: 0, skills: 0, midfield: robotInMidfield(), perimeter: robotTouchingPerimeter(), awpHalves: 0, awpGoals: 0, lines: [], bySide: { red: 0, blue: 0, mid: 0 } };
       const skills = cfg.mode === 'skills';
       for (const g of goals) {
         const halves = visibleHalves(g);
@@ -316,9 +329,26 @@
         }
         if (!skills && (mid || qcolor === cfg.alliance)) { s.awpHalves += ours; if (ours >= points.awp_per_goal) s.awpGoals++; }
         s.red += gr; s.blue += gb; s.skills += gs;
+        if (skills) s.bySide[mid ? 'mid' : (qcolor === 'blue' ? 'blue' : 'red')] += gs;
         s.lines.push((skills ? `Goal ${g.id}: ${halves.join(', ')} -> ${gs} pts` : `Goal ${g.id}: ${halves.join(', ')} -> red ${gr}, blue ${gb}`) + yellowWhy(g, halves, mid, qcolor, toggle, skills, endOfMatch, s.midfield));
       }
-      if (skills && endOfMatch && s.midfield) s.skills += points.midfield;
+      if (skills && endOfMatch && s.midfield) { s.skills += points.midfield; s.bySide.mid += points.midfield; }
+      return s;
+    }
+
+    function autonBonus() {
+      if (!autonScore) return { red: 0, blue: 0 };
+      if (autonScore.red === autonScore.blue) return { red: points.auton_bonus_tie, blue: points.auton_bonus_tie };
+      return autonScore.red > autonScore.blue ? { red: points.auton_bonus, blue: 0 } : { red: 0, blue: points.auton_bonus };
+    }
+    // Driving practice in a match: plus the Autonomous Bonus, and at the end of the Match the robot in
+    // the Midfield (SC6, 8 points). Anything else: the plain score.
+    function matchScore(endOfMatch) {
+      if (!cfg.driverPeriod || cfg.mode === 'skills') return computeScore(endOfMatch && cfg.mode === 'skills');
+      const s = computeScore(endOfMatch);
+      const b = autonBonus();
+      if (b.red || b.blue) { s.red += b.red; s.blue += b.blue; s.lines.push(`Autonomous Bonus (SC7): red ${b.red}, blue ${b.blue} (Autonomous Period ended ${autonScore.red}–${autonScore.blue})`); }
+      if (endOfMatch && s.midfield) { s[cfg.alliance] += points.midfield; s.lines.push(`Robot ended in the Midfield (SC6): ${cfg.alliance} +${points.midfield}`); }
       return s;
     }
 
@@ -359,6 +389,7 @@
         rx: 1e9, ry: 0, rz: 0, ra: 0, rstate: -1, rlying: false,
       };
       objs.push(o);
+      objLooks.push([o.pin ? 1 : 0, o.bottom, o.top, o.opaqueUp ? 1 : 0]);
       return o.id;
     }
     function makeStack(items, x, y, st) {
@@ -377,19 +408,30 @@
     const clawPoint = () => robotPoint(clawX, clawY);
     function distToObj(o, p) {
       if (!o.lying) return len(p[0] - o.x, p[1] - o.y);
-      const [ux, uy] = compass(o.angle), L = lyingHalf + lyingR;
+      const [ux, uy] = compass(o.angle), L = lyingHalfLen(o) + lyingRadius(o);
       const ax = o.x - ux * L, ay = o.y - uy * L, ex = 2 * ux * L, ey = 2 * uy * L;
       const t = Math.max(0, Math.min(1, ((p[0] - ax) * ex + (p[1] - ay) * ey) / (ex * ex + ey * ey)));
       return len(p[0] - (ax + ex * t), p[1] - (ay + ey * t));
     }
-    // A standing Pin on its own, hit faster than knockSpeed, tips over away from the robot
+    // Knocking over: a standing Pin, Cup or stack on the floor, hit fast enough, tips over away from the
+    // robot. Taller for its base tips easier: the speed needed is knockSpeed (for a lone Pin) scaled by
+    // sqrt((base radius / height) / (Pin's)). Each piece lands lying where it was along the stack's
+    // length, and the stack comes apart. Same as game-sim.cpp's knockOver().
     function knockOver(o, push, speed) {
-      if (!o.pin || o.lying || o.above >= 0 || o.below >= 0 || o.state !== FLOOR || speed < knockSpeed) return false;
-      const a = Math.atan2(push[0], push[1]);
-      o.lying = true; o.angle = a; o.z = 0;
-      o.x += Math.sin(a) * pinH / 2; o.y += Math.cos(a) * pinH / 2;
-      o.dirty = true;
-      event(`Knocked over ${objName(o)} (hit at ${speed.toFixed(0)} in/s)`);
+      if (o.lying || o.below >= 0 || o.state !== FLOOR) return false;
+      const chain = [];
+      for (let k = o.id; k >= 0; k = objs[k].above) chain.push(objs[k]);
+      const top = chain[chain.length - 1], H = top.z + objHeight(top) - o.z;
+      const need = knockSpeed * Math.sqrt(((o.pin ? pinR : cupR) / H) / (pinR / pinH));
+      if (!(speed >= need)) return false;
+      const a = Math.atan2(push[0], push[1]), ux = Math.sin(a), uy = Math.cos(a);
+      const bx = o.x, by = o.y, bz = o.z;
+      const names = chain.map(objName), along = chain.map(c => c.z - bz + objHeight(c) / 2);
+      chain.forEach((c, i) => {
+        c.above = -1; c.below = -1; c.lying = true; c.angle = a; c.z = 0; c.state = FLOOR; c.dirty = true;
+        c.x = bx + ux * along[i]; c.y = by + uy * along[i];
+      });
+      event(`Knocked over ${names.join(' + ')} (hit at ${speed.toFixed(0)} in/s, needs ${need.toFixed(0)})`);
       return true;
     }
     // Ratchet claw intake: a Pin on its own on the floor (standing or lying) slides up into the claw
@@ -417,6 +459,7 @@
       for (let i = 0; i < objs.length; i++) {
         const o = objs[i];
         if (o.state === HIDDEN || o.state === HELD || o.state === IN_TUBE) continue;
+        if (!o.pin && o.lying) continue;  // A Cup on its side can't be grabbed
         if (distToObj(o, c) > clawReach) continue;
         if (gripZ < o.z - 0.2 || gripZ > o.z + objHeight(o) + 0.2) continue;
         if (best < 0) { best = i; continue; }
@@ -579,8 +622,15 @@
     loadsRed = cfg.mode === 'skills' ? sk.red_yellow_pins : 0;
     loadsBlue = cfg.mode === 'skills' ? sk.blue_yellow_pins : 0;
     loadsCups = cfg.mode === 'skills' ? sk.cups : 0;
+    if (cfg.mode === 'skills') for (const id of sk.loaders) skillsLoaders.push(id);
+    else if (cfg.driverPeriod) {
+      // Driver control in a match (driving practice): the alliance's own Loaders, 10 Cups and 10
+      // alliance/yellow Pins per Alliance (Field Overview)
+      const blue = cfg.alliance === 'blue';
+      loadsRed = blue ? 0 : 10; loadsBlue = blue ? 10 : 0; loadsCups = 10;
+      for (const l of field.loaders) if (l.alliance === (blue ? 'blue' : 'red')) skillsLoaders.push(l.id);
+    }
     loadsStart = [loadsRed, loadsBlue, loadsCups];
-    for (const id of sk.loaders) skillsLoaders.push(id);
     if (hasClaw && clawStartsHolding) {
       const color = cfg.mode === 'skills' ? 'red' : cfg.alliance;
       const id = makeObj(field.preload[color]);
@@ -599,6 +649,31 @@
       // The period is over: motors off, the cascade falls
       endPeriod() { if (periodOver) return; periodOver = true; liftFallV = 0; if (hasLift && liftH > 0.05) event('Period over: motors off, so the cascade drops'); },
       clawType: () => clawType,
+      scoreNow: () => matchScore(true),
+      // The Autonomous Period is over (0:15): its score decides the Autonomous Bonus (SC7), and Match
+      // Loads may go in from now on (SG11a)
+      startDriverPeriod() {
+        if (cfg.driverNow) return;
+        const s = computeScore(false);  // SC7a: no end-of-Match Midfield scoring here
+        autonScore = { red: s.red, blue: s.blue };
+        cfg.driverNow = true;
+        const b = autonBonus();
+        event(`Autonomous Period over: red ${s.red} – blue ${s.blue}. Autonomous Bonus: ${b.red && b.blue ? 'tie, ' + b.red + ' each' : (b.red ? 'red +' + b.red : 'blue +' + b.blue)} (SC7)`);
+      },
+      autonScore: () => autonScore,
+      // Loaders that take Match Loads now, in matchLoad() slot order: where they are and whether empty
+      // robotIn: some part of the robot is in the Loader's Load Zone (the corner square it stands in)
+      loaderSlots: () => {
+        const polys = robotPolys(robotX, robotY, robotH), zone = f.load_zone_size ?? 23.1;
+        return skillsLoaders.map(id => {
+          const l = loaders.find(c => c.id === id);
+          const x0 = l.x < 0 ? -half : half - zone, y0 = l.y < 0 ? -half : half - zone;
+          const sq = [[x0, y0], [x0 + zone, y0], [x0 + zone, y0 + zone], [x0, y0 + zone]];
+          return { id, x: l.x, y: l.y, empty: l.current < 0 && l.next >= l.queue.length && l.dropAt < 0, robotIn: polys.some(p => polyPoly(p, sq)) };
+        });
+      },
+      loadsLeft: () => ({ red: loadsRed, blue: loadsBlue, cups: loadsCups }),
+      liftMax: () => liftMax,
       touchUnsetsToggle: () => touchUnsetsToggle,
       matchLoadsLeft: kind => (kind === 0 ? loadsRed : kind === 1 ? loadsBlue : loadsCups),
 
@@ -757,7 +832,7 @@
       },
 
       insertMatchLoad(slot, type, pinColor) {
-        if (cfg.mode !== 'skills') { event("matchLoad() refused (SG11a): no Match Loads during a match's Autonomous Period"); return false; }
+        if (cfg.mode !== 'skills' && !cfg.driverNow) { event("matchLoad() refused (SG11a): no Match Loads during a match's Autonomous Period"); return false; }
         if (slot < 0 || slot >= skillsLoaders.length) { event('matchLoad() refused (RSC2d): Skills Match Loads only go in the red Loaders'); return false; }
         const l = loaders.find(c => c.id === skillsLoaders[slot]);
         if (!l) return false;
@@ -812,16 +887,16 @@
         });
         if (index - lastScoreSample >= 25) {
           lastScoreSample = index;
-          const s = computeScore(false);
+          const s = matchScore(false);
           scoreLine.push([+fmt2(t), s.red, s.blue, s.skills]);
         }
       },
 
       replay() {
-        const s = computeScore(cfg.mode === 'skills');
+        const s = cfg.driverPeriod ? matchScore(true) : computeScore(cfg.mode === 'skills');
         return {
           mode: cfg.mode, alliance: cfg.alliance, field, mechanisms: mech,
-          objects: objs.map(o => [o.pin ? 1 : 0, o.bottom, o.top, o.opaqueUp ? 1 : 0]),
+          objects: objLooks,
           frames, toggles: toggleFrames, events, loadsLeft: loadLine, loadsStart, scoreTimeline: scoreLine,
           score: {
             red: s.red, blue: s.blue, skills: s.skills, midfield: s.midfield, perimeter: s.perimeter, crossedLine,

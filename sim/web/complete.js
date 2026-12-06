@@ -106,10 +106,13 @@
       return api.filter(f => !(f.doc || '').startsWith('---')).concat(EXTRA);
     }
     function devices() { return (opts.robot() && opts.robot().devices) || {}; }
+    let ufKey = null, ufList = [];
     function userFunctions() {
-      const out = [];
-      const re = /^[ \t]*(?:static\s+|inline\s+)*(void|double|int|bool|float)\s+(\w+)\s*\(([^)]*)\)\s*\{/gm;
       const src = (opts.shared() || '') + '\n' + ta.value;
+      if (src === ufKey) return ufList;
+      const out = [];
+      ufKey = src; ufList = out;
+      const re = /^[ \t]*(?:static\s+|inline\s+)*(void|double|int|bool|float)\s+(\w+)\s*\(([^)]*)\)\s*\{/gm;
       let m;
       while ((m = re.exec(src))) {
         if (['if', 'while', 'for', 'switch'].includes(m[2])) continue;
@@ -162,24 +165,27 @@
       return { pos, wordStart: s, word, obj, call };
     }
     function inComment(pos) {
-      const line = ta.value.slice(ta.value.lastIndexOf('\n', pos - 1) + 1, pos);
+      const v = ta.value, line = v.slice(v.lastIndexOf('\n', pos - 1) + 1, pos);
       if (/\/\//.test(line.replace(/"[^"]*"/g, ''))) return true;
-      const before = ta.value.slice(0, pos);
-      return before.lastIndexOf('/*') > before.lastIndexOf('*/') || (line.split('"').length - 1) % 2 === 1;
+      return v.lastIndexOf('/*', pos - 2) > v.lastIndexOf('*/', pos - 2) || (line.split('"').length - 1) % 2 === 1;
     }
 
     // ---- Pixel position of a text index (monospace) ----
-    let charW = 0;
+    let charW = 0, met = null;
     function metrics() {
-      const cs = getComputedStyle(ta);
-      if (!charW) { const c = document.createElement('canvas').getContext('2d'); c.font = cs.font; charW = c.measureText('0'.repeat(50)).width / 50; }
-      return { lh: parseFloat(cs.lineHeight) || 19.4, padL: parseFloat(cs.paddingLeft) || 10, padT: parseFloat(cs.paddingTop) || 8 };
+      if (!met) {
+        const cs = getComputedStyle(ta);
+        if (!charW) { const c = document.createElement('canvas').getContext('2d'); c.font = cs.font; charW = c.measureText('0'.repeat(50)).width / 50; }
+        met = { lh: parseFloat(cs.lineHeight) || 19.4, padL: parseFloat(cs.paddingLeft) || 10, padT: parseFloat(cs.paddingTop) || 8 };
+      }
+      return met;
     }
     function coords(index) {
       const { lh, padL, padT } = metrics();
-      const before = ta.value.slice(0, index);
-      const line = before.split('\n').length - 1;
-      const lastLine = before.slice(before.lastIndexOf('\n') + 1);
+      const v = ta.value;
+      let line = 0;
+      for (let i = v.indexOf('\n'); i >= 0 && i < index; i = v.indexOf('\n', i + 1)) line++;
+      const lastLine = v.slice(v.lastIndexOf('\n', index - 1) + 1, index);
       let col = 0;
       for (const ch of lastLine) col = ch === '\t' ? col + 2 - (col % 2) : col + 1;
       return { x: ta.offsetLeft + padL + col * charW - ta.scrollLeft, y: ta.offsetTop + padT + line * lh - ta.scrollTop, lh };
@@ -327,6 +333,7 @@
     // ---- Events ----
     ta.addEventListener('keydown', e => {
       if ((e.ctrlKey || e.metaKey) && e.key === ' ') { e.preventDefault(); show(true); updateHint(); return; }
+      if (pending && ['Enter', 'Tab', 'ArrowDown', 'ArrowUp', 'Escape'].includes(e.key)) flush();
       if (!open) { if (e.key === 'Escape' && !hint.hidden) { hint.hidden = true; e.stopImmediatePropagation(); } return; }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault(); e.stopImmediatePropagation();
@@ -338,20 +345,30 @@
       }
       if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(); }
     }, true);
-    ta.addEventListener('input', e => {
+    // After a change: the popup and the hint. On a slow computer (low power) this waits until typing
+    // pauses for a moment, so each key only costs the textarea's own work.
+    let pending = null, pendingTimer = 0;
+    function afterInput(e) {
       if (e.inputType && e.inputType.startsWith('delete') && !open) { updateHint(); return; }
       const c = ta.value[ta.selectionStart - 1];
       if (c && /[\w.]/.test(c)) show(false);
       else if (c === '(' || c === ',' || c === ' ') { close(); show(false); }
       else close();
       updateHint();
+    }
+    function flush() { clearTimeout(pendingTimer); if (pending) { const e = pending; pending = null; afterInput(e); } }
+    ta.addEventListener('input', e => {
+      if (!(opts.lowPower && opts.lowPower())) { afterInput(e); return; }
+      pending = { inputType: e.inputType };
+      clearTimeout(pendingTimer);
+      pendingTimer = setTimeout(flush, 140);
     });
     ta.addEventListener('click', () => { close(); updateHint(); });
     ta.addEventListener('keyup', e => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) || (!open && /^Arrow/.test(e.key))) updateHint(); });
     ta.addEventListener('scroll', () => { if (open) place(pop, wordStart, true); if (!hint.hidden) updateHint(); });
     ta.addEventListener('blur', () => { setTimeout(() => { if (document.activeElement !== ta) { close(); hint.hidden = true; } }, 120); });
 
-    return { close, refresh: () => { charW = 0; } };
+    return { close, refresh: () => { charW = 0; met = null; } };
   }
 
   root.RWComplete = { create, sigText };

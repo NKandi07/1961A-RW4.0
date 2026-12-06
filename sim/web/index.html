@@ -80,6 +80,16 @@
   .seg button[aria-pressed="true"] { background: var(--text); color: var(--panel); }
   #viewHint { color: var(--muted); font-size: 12px; margin-left: auto; }
   #field { width: 100%; display: block; border-radius: 6px; touch-action: manipulation; }
+  .drive-panel { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: end; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel-2); }
+  .drive-go { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font: 700 14px var(--display); letter-spacing: 0.04em; padding: 6px 18px; }
+  .drive-hud { font: 600 13px var(--mono); color: var(--text); flex: 1 1 240px; }
+  .controls-menu { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--panel); display: flex; flex-direction: column; gap: 8px; }
+  .ctl-head { display: flex; justify-content: space-between; align-items: center; }
+  .ctl-row { display: grid; grid-template-columns: 1fr 150px 110px; gap: 8px; align-items: center; font-size: 13px; padding: 2px 0; }
+  .ctl-cols { color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); }
+  .ctl-key { font: 600 12px var(--mono); padding: 3px 8px; }
+  .ctl-keys { display: flex; gap: 4px; } .ctl-keys .ctl-key:first-child { flex: 1; } .ctl-add { padding: 3px 6px; }
+  .ctl-note { color: var(--muted); font-size: 12px; }
   .fieldrow { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; }
   .fieldbox { flex: 1 1 320px; min-width: 0; position: relative; }
   .posebar { display: flex; flex-direction: column; gap: 7px; border-top: 1px solid var(--line); padding-top: 9px; }
@@ -101,6 +111,7 @@
   .pin-code button { padding: 1px 7px; font: 11px var(--body); }
   .pin-field { color: var(--muted); font-size: 11px; margin-top: 2px; }
   #view3dHost { width: 100%; aspect-ratio: 1 / 1; max-width: 100%; border-radius: 6px; overflow: hidden; }
+  #view3dHost.driver { aspect-ratio: 4 / 3; }
   #view3dHost canvas { width: 100% !important; height: 100% !important; display: block; }
   .transport { display: grid; grid-template-columns: auto 1fr auto auto; gap: 8px; align-items: center; }
   #time { width: 100%; accent-color: var(--accent); }
@@ -209,6 +220,27 @@
     .layout { grid-template-columns: 1fr; }
     .editor { height: 56vh; }
   }
+  /* Driving practice scoreboard: red on the left, the clock in the middle, blue on the right */
+  .scoreboard { position: sticky; top: 0; z-index: 5; display: grid; grid-template-columns: 1fr auto 1fr; align-items: stretch; margin: -2px 0 8px; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 14px rgba(0,0,0,.35); font-family: var(--mono); }
+  .sb-side { display: flex; align-items: center; gap: 12px; padding: 4px 14px; color: #fff; }
+  .sb-red { background: #b3261e; justify-content: space-between; }
+  .sb-blue { background: #1f4fb5; justify-content: space-between; }
+  .sb-label { font: 700 13px var(--mono); letter-spacing: .08em; opacity: .9; }
+  .sb-num { font: 800 34px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+  .sb-mid { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 3px 18px; background: #111; color: #fff; min-width: 150px; }
+  .sb-period { font: 700 11px var(--mono); letter-spacing: .12em; color: #f5c542; }
+  .sb-time { font: 800 26px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+  .sb-sub { font: 600 11px var(--mono); color: #ccc; white-space: nowrap; }
+  .scoreboard.paused .sb-time { color: #f5c542; }
+  #countdown { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); z-index: 4; pointer-events: none; font: 900 120px/1 var(--mono); color: #fff; text-shadow: 0 4px 24px rgba(0,0,0,.7), 0 0 2px #000; }
+  #countdown.go { color: #4ade80; }
+  #countdown.pop { animation: cdpop .35s ease-out; }
+  @keyframes cdpop { from { transform: translate(-50%, -50%) scale(1.6); opacity: .3; } to { transform: translate(-50%, -50%) scale(1); opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { #countdown.pop { animation: none; } }
+  /* Driving practice in 3D: the field takes the whole width (the routes and editor come back after) */
+  body.driving3d .layout { grid-template-columns: 1fr; }
+  body.driving3d .rail, body.driving3d .bench { display: none; }
+  body.driving3d .stage { width: 100%; max-width: 1500px; margin: 0 auto; }
   @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; } }
 </style>
 
@@ -265,21 +297,51 @@
     </aside>
 
     <section class="panel stage" aria-label="Field">
+      <div class="scoreboard" id="scoreboard" aria-live="off" hidden>
+        <div class="sb-side sb-red"><span class="sb-label" id="sbRedLabel">RED</span><span class="sb-num" id="sbRed">0</span></div>
+        <div class="sb-mid"><span class="sb-period" id="sbPeriod">DRIVER</span><span class="sb-time" id="sbTime">1:45</span><span class="sb-sub" id="sbSub"></span></div>
+        <div class="sb-side sb-blue"><span class="sb-num" id="sbBlue">0</span><span class="sb-label" id="sbBlueLabel">BLUE</span></div>
+      </div>
       <div class="stage-top">
         <div class="seg" role="group" aria-label="View">
           <button id="view2d" type="button" aria-pressed="true">Top</button>
           <button id="view3d" type="button" aria-pressed="false">3D</button>
         </div>
         <label class="check"><input type="checkbox" id="ghostToggle" checked> Show last run</label>
+        <button id="driveBtn" type="button" title="Drive the robot yourself from the red driver station">Drive</button>
         <label class="check" title="For school Chromebooks and other slow machines: lighter drawing and 30 fps playback"><input type="checkbox" id="lowPowerToggle"> Low power</label>
         <label class="check" title="Your code's x/y grid: (0, 0) at the start, turned with the start heading. Lines every 6 in, labels every 24 in."><input type="checkbox" id="gridToggle" checked> Code grid</label>
         <label class="check" title="Keep the grid where your route set it up at the start, so later setPose heading resets don't turn it. Off: the grid follows every reset, like x_pos and y_pos do."><input type="checkbox" id="gridLockToggle" checked> Lock grid</label>
         <span id="viewHint"></span>
       </div>
+      <div class="drive-panel" id="drivePanel" hidden>
+        <label class="field-in"><span>Practice</span><select id="driveMode"><option value="match">Match (0:15 auton + 1:45 driver)</option><option value="skills">Driver Skills (1:00)</option></select></label>
+        <label class="field-in" id="driveAutonWrap"><span>Autonomous (first 0:15)</span><select id="driveAuton" title="The route that runs the Autonomous Period before you drive"></select></label>
+        <button id="driveStart" type="button" class="drive-go">Start</button>
+        <button id="driveControls" type="button">Controls…</button>
+        <span class="drive-hud" id="driveHud" aria-live="polite">Click Start, then drive: WASD, ↑↓ cascade, F claw, R toggles, P pause, L restart (Controls… to change).</span>
+      </div>
+      <div class="controls-menu" id="controlsMenu" role="dialog" aria-label="Driving controls" hidden>
+        <div class="ctl-head"><strong>Driving controls</strong><button id="controlsClose" type="button">Done</button></div>
+        <div class="row">
+          <label class="field-in"><span>Drive style</span><select id="ctlStyle"><option value="arcade">Arcade (forward + turn)</option><option value="tank">Tank (each side)</option></select></label>
+          <label class="field-in"><span>Drive speed</span><input type="range" id="ctlDrive" min="0.3" max="1" step="0.05"></label>
+          <label class="field-in" id="ctlTurnWrap"><span>Turn speed</span><input type="range" id="ctlTurn" min="0.3" max="1" step="0.05"></label>
+        </div>
+        <div class="row">
+          <label class="field-in"><span>Claw key</span><select id="ctlClawMode"><option value="toggle">Toggle (press: close / open)</option><option value="hold">Hold (closed while held)</option></select></label>
+          <label class="field-in"><span>Claw keys</span><select id="ctlClawKeys"><option value="one">One key</option><option value="two">Two keys (close, open)</option></select></label>
+        </div>
+        <div class="ctl-row ctl-cols"><span>Action</span><span>Key</span><span>Gamepad</span></div>
+        <div id="controlsList"></div>
+        <p class="note" id="ctlPadNote"></p>
+        <div class="rail-actions"><button id="controlsReset" type="button">Reset to defaults</button></div>
+      </div>
       <div class="fieldrow">
         <div class="fieldbox">
           <canvas id="field" aria-label="Field, robot and Scoring Objects"></canvas>
           <div id="view3dHost" hidden></div>
+          <div id="countdown" aria-live="assertive" hidden></div>
           <div id="pinDot" hidden></div>
           <div id="pinBubble" role="dialog" aria-label="Coordinates of the clicked spot" hidden>
             <div class="pin-code"><span id="pinCode"></span><button id="pinCopy" type="button" title="Copy x, y">Copy</button><button id="pinClose" type="button" aria-label="Close">&times;</button></div>

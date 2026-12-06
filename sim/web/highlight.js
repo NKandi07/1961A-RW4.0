@@ -33,17 +33,42 @@
         deviceNames = new Set(Object.keys(robot.devices || {}));
       }
     }
+    let customKey = null, customSet = null;
     function customNames(src) {
+      if (src === customKey) return customSet;
       const out = new Set();
       const re = /^[ \t]*(?:static\s+|inline\s+)*(?:void|double|int|bool|float)\s+(\w+)\s*\([^)]*\)\s*\{/gm;
       let m;
       while ((m = re.exec(src))) if (!CONTROL.has(m[1])) out.add(m[1]);
+      customKey = src; customSet = out;
       return out;
     }
 
-    function render(text) {
+    // Lines in view: only those (and a margin) get colored. The rest of the <pre> is empty lines of the
+    // same height, so a long route costs about the same as a short one on every keystroke.
+    const MARGIN = 60;
+    let lineH = 0, padT = 8, shown = [0, -1];
+    function viewLines() {
+      if (!lineH) { const cs = getComputedStyle(ta); lineH = parseFloat(cs.lineHeight) || 19.375; padT = parseFloat(cs.paddingTop) || 8; }
+      const first = Math.max(0, Math.floor((ta.scrollTop - padT) / lineH));
+      return [first, first + Math.ceil(ta.clientHeight / lineH) + 1];
+    }
+
+    function render(full) {
       known();
-      const custom = customNames((opts.shared() || '') + '\n' + text);
+      const custom = customNames((opts.shared() || '') + '\n' + full);
+      // Line starts, and the window of lines to color
+      const starts = [0];
+      for (let i = full.indexOf('\n'); i >= 0; i = full.indexOf('\n', i + 1)) starts.push(i + 1);
+      const [v0, v1] = viewLines();
+      let a = Math.max(0, v0 - MARGIN);
+      const b = Math.min(starts.length - 1, v1 + MARGIN);
+      // Start before a /* comment that's still open at the window's top
+      const open = full.lastIndexOf('/*', starts[a]);
+      if (open >= 0 && full.lastIndexOf('*/', starts[a]) < open) { while (a > 0 && starts[a] > open) a--; }
+      shown = [a, b];
+      const end = b + 1 < starts.length ? starts[b + 1] - 1 : full.length;
+      const text = full.slice(starts[a], end);
       // Comments, strings, preprocessor lines, numbers, member names after '.', identifiers
       const re = /(\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|(?![\s\S])))|("(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?)|(^[ \t]*#[^\n]*)|(\b\d+(?:\.\d*)?(?:[eE][-+]?\d+)?[fF]?\b|\.\d+\b)|(\.)([A-Za-z_]\w*)|([A-Za-z_]\w*)/gm;
       let out = '', last = 0, m;
@@ -57,7 +82,7 @@
         else if (m[4] !== undefined) out += span('number', m[4]);
         else if (m[5] !== undefined) {
           // device.method(...) is a command; other members stay plain
-          const name = m[6], call = /^\s*\(/.test(text.slice(last));
+          const name = m[6], call = /^\s*\(/.test(text.slice(last, last + 40));
           out += '.' + (call ? span(WAITS.has(name) ? 'wait' : 'command', name) : esc(name));
         } else {
           const w = m[7], call = /^\s*\(/.test(text.slice(last, last + 40));
@@ -77,7 +102,7 @@
       }
       out += esc(text.slice(last));
       // A trailing newline needs a character after it for the <pre> to keep the same height
-      pre.innerHTML = out + '\n ';
+      pre.innerHTML = '\n'.repeat(a) + out + '\n'.repeat(starts.length - 1 - b) + '\n ';
     }
 
     function syncBox() {
@@ -95,14 +120,23 @@
       const v = ta.value;
       if (v !== lastText) { lastText = v; render(v); syncScroll(); }
     }
-    ta.addEventListener('scroll', syncScroll);
+    // Scrolling past the colored lines colors the new ones (once per frame at most)
+    let scrollQueued = false;
+    ta.addEventListener('scroll', () => {
+      syncScroll();
+      if (scrollQueued) return;
+      const [v0, v1] = viewLines();
+      if (v0 >= shown[0] && v1 <= shown[1]) return;
+      scrollQueued = true;
+      requestAnimationFrame(() => { scrollQueued = false; render(ta.value); syncScroll(); });
+    });
     ta.addEventListener('input', () => { lastText = ta.value; render(lastText); syncScroll(); });
-    if (window.ResizeObserver) new ResizeObserver(() => { syncBox(); syncScroll(); }).observe(ta);
+    if (window.ResizeObserver) new ResizeObserver(() => { syncBox(); syncScroll(); if (lastText !== null) render(ta.value); syncScroll(); }).observe(ta);
     window.addEventListener('resize', syncBox);
     syncBox();
     frame();
     setInterval(frame, 300);
-    return { refresh() { commandNames = null; lastText = null; } };
+    return { refresh() { commandNames = null; lastText = null; lineH = 0; } };
   }
 
   root.RWHighlight = { create };
