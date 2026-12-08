@@ -25,35 +25,23 @@
       "rpm": 600,
       "reversed": false
     },
-    "right_casc2": {
+    "cascade_1": {
       "type": "motor",
       "port": 0,
       "rpm": 600,
       "reversed": true
     },
-    "right_casc1": {
+    "cascade_2": {
       "type": "motor",
       "port": 1,
       "rpm": 600,
       "reversed": false
     },
-    "left_casc1": {
+    "toggle_motor": {
       "type": "motor",
       "port": 9,
-      "rpm": 600,
-      "reversed": true
-    },
-    "right_toggle": {
-      "type": "motor",
-      "port": 2,
       "rpm": 200,
       "reversed": true
-    },
-    "left_toggle": {
-      "type": "motor",
-      "port": 8,
-      "rpm": 200,
-      "reversed": false
     },
     "left_chassis": {
       "type": "motor_group",
@@ -74,17 +62,15 @@
     "cascade": {
       "type": "motor_group",
       "members": [
-        "right_casc1",
-        "right_casc2",
-        "left_casc1"
+        "cascade_2",
+        "cascade_1"
       ],
       "rpm": 600
     },
     "toggle": {
       "type": "motor_group",
       "members": [
-        "right_toggle",
-        "left_toggle"
+        "toggle_motor"
       ],
       "rpm": 200
     },
@@ -145,8 +131,8 @@
     "vertical_tracker": "vertical_tracker"
   },
   "settings": {
-    "cascade_min_height": -10000,
-    "cascade_max_height": 10000,
+    "cascade_min_height": -4360,
+    "cascade_max_height": 4360,
     "distance_between_wheels": 9.75,
     "wheel_distance_in": 7.469136533909733,
     "distance_kp": 1.1,
@@ -268,7 +254,7 @@
     },
     "toggle_roller": {
       "name": "toggle",
-      "port": 3,
+      "port": 10,
       "side": "front",
       "reach": 5,
       "max_angle_off_deg": 35,

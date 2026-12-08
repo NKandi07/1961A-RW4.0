@@ -58,7 +58,7 @@
   },
   "toggle_roller": {
     "name": "toggle",
-    "port": 3,
+    "port": 10,
     "side": "front",
     "reach": 5,
     "max_angle_off_deg": 35,

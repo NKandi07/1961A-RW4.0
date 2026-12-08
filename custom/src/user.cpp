@@ -35,8 +35,10 @@ bool last_button_x = false;
 
 // L2 edge tracking & auto-lower cascade to 0 deg
 bool last_l2 = false;
+bool last_button_b = false;
 bool auto_lowering = false;
 int auto_lower_timeout = 0; // Safety timeout ticks (10ms each)
+int auto_lower_side = 1;     // Which side of 0 the cascade started on when L2 was pressed (+1 or -1)
 
 // Auto-lift cascade after claw activates (grabs)
 bool auto_lifting = false;
@@ -88,25 +90,25 @@ void runDriver() {
     // Tune feel with driver_curve and driver_deadband in custom/src/robot-config.cpp
 
     // Cascade lift motor control:
-    // - R1: Fast lift upward at full power (12V)
-    // - R2: Fast lift downward at 70% speed (8.4V instead of 12V)
+    // - R1: lift up (8.4V)
+    // - R2: lift down (12V), stopping once it's back within 50 deg of 0 (cascade_min_height)
     // - Up Arrow: Fine adjustment upward (4V)
     // - Down Arrow: Fine adjustment downward at 70% speed (2.1V instead of 3V)
     // - Auto-lift: Automatically raises cascade ~75 deg (~1 inch) after claw grabs
     double cascade_position = cascade.position(deg);
-    if (r1 && !r2 && cascade_position < cascade_max_height) {
-      cascade.spin(reverse, 12, volt);
+    if (r2 && !r1 && cascade_position > cascade_min_height) {
+      cascade.spin(reverse, 6, volt);
       auto_lifting = false;  // Driver manual input cancels auto-lift
       auto_lowering = false; // Driver manual input cancels auto-lower
-    } else if (r2 && !r1 && cascade_position > cascade_min_height) {
-      cascade.spin(fwd, 8.4, volt); // 70% of original 12V speed
+    } else if (r1 && !r2 && cascade_position < cascade_max_height) {
+      cascade.spin(fwd, 12, volt); // 70% of original 12V speed
       auto_lifting = false;  // Driver manual input cancels auto-lift
       auto_lowering = false; // Driver manual input cancels auto-lower
-    } else if (button_up_arrow && !button_down_arrow && cascade_position < cascade_max_height) {
+    } else if (button_up_arrow && !button_down_arrow && cascade_position > cascade_min_height) {
       cascade.spin(reverse, 4, volt);
       auto_lifting = false;  // Driver manual input cancels auto-lift
       auto_lowering = false; // Driver manual input cancels auto-lower
-    } else if (button_down_arrow && !button_up_arrow && cascade_position > cascade_min_height) {
+    } else if (button_down_arrow && !button_up_arrow && cascade_position < cascade_max_height) {
       cascade.spin(fwd, 2.1, volt); // 70% of original 3V speed
       auto_lifting = false;  // Driver manual input cancels auto-lift
       auto_lowering = false; // Driver manual input cancels auto-lower
@@ -115,7 +117,7 @@ void runDriver() {
         auto_lift_delay_timer--;       // Wait for claw pneumatics to seal tight before lifting
         auto_lift_start_pos = cascade.position(deg); // Keep updating start position right until motion begins
         cascade.stop(hold);
-      } else if (std::fabs(cascade.position(deg) - auto_lift_start_pos) < auto_lift_degrees && auto_lift_timeout > 0) {
+      } else if (std::fabs(cascade.position(deg) - auto_lift_start_pos) < auto_lift_degrees && auto_lift_timeout > 0 && cascade_position > cascade_min_height) {
         auto_lift_timeout--;
         cascade.spin(reverse, auto_lift_voltage, volt); // Smooth, controlled lift upward
       } else {
@@ -123,8 +125,13 @@ void runDriver() {
         cascade.stop(hold);
       }
     } else if (auto_lowering) {
-      if (std::fabs(cascade_position) > 2.0 && auto_lower_timeout > 0) {
-        auto_lower_timeout--; // Let cascade.spinToPosition(0, deg, false) finish moving to 0
+      // Drive toward 0 and stop the moment it gets there (or crosses it), so the cascade never runs
+      // past the bottom. 70% voltage, easing off over the last ~50 deg so it doesn't coast through 0.
+      bool reached = auto_lower_side > 0 ? cascade_position <= 0 : cascade_position >= 0;
+      if (!reached && std::fabs(cascade_position) > 3.0 && auto_lower_timeout > 0) {
+        auto_lower_timeout--;
+        double volts = std::fmin(8.4, std::fmax(2.0, std::fabs(cascade_position) * 0.17));
+        cascade.spin(cascade_position > 0 ? reverse : fwd, volts, volt);
       } else {
         auto_lowering = false;
         cascade.stop(hold);
@@ -133,21 +140,61 @@ void runDriver() {
       cascade.stop(hold);
     }
 
+    // Toggle motor (port 10, ratcheting):
+    // - L1: spins the way that flips the Toggles
+    // - R1 (cascade up): spins the other way
+    // - R2 (cascade down): spins the same way as L1, so it moves with the cascade instead of jamming it
     if (l1) {
+      toggle.spin(reverse, 8, volt);
+    } else if (r1 && !r2) {
+      toggle.spin(fwd, 8, volt);
+    } else if (r2 && !r1) {
       toggle.spin(reverse, 8, volt);
     } else {
       toggle.stop(hold);
     }
+    // TEMPORARY check for the port 10 toggle motor: while L1 is held, the controller screen shows
+    // whether the brain sees the motor, its speed, current and temperature
+    static int toggle_debug_ticks = 0;
+    if (l1 && ++toggle_debug_ticks % 20 == 0) {
+      controller_1.Screen.setCursor(1, 1);
+      controller_1.Screen.clearLine(1);
+      if (!toggle_motor.installed()) {
+        controller_1.Screen.print("P10 NOT FOUND");
+      } else {
+        controller_1.Screen.print("P10 %.0frpm %.1fA %.0fC", toggle_motor.velocity(rpm), toggle_motor.current(amp), toggle_motor.temperature(celsius));
+      }
+    }
 
-    // L2: Bring cascade down to 0 deg at 70% speed
+    // L2: turned off (it used to lower the cascade to 0). Remove the /* */ to turn it back on.
+    /*
     if (l2 && !last_l2) {
       auto_lifting = false;
       auto_lowering = true;
-      auto_lower_timeout = 250; // 2.5s safety cap
-      cascade.setVelocity(70, pct);
-      cascade.spinToPosition(0, deg, false);
+      auto_lower_timeout = 400; // 4s safety cap
+      auto_lower_side = cascade.position(deg) > 0 ? 1 : -1;
     }
+    */
     last_l2 = l2;
+
+    // B: the cascade is all the way down right now, so call this 0 (if L2 stops in the wrong place)
+    if (button_b && !last_button_b) {
+      cascade.setPosition(0, deg);
+      auto_lowering = false;
+    }
+    last_button_b = button_b;
+
+    // Controller screen, line 2: where the cascade is (L2 lowers it to 0). L1's motor check uses line 1.
+    static int lift_screen_ticks = 0;
+    if (++lift_screen_ticks % 25 == 0) {
+      controller_1.Screen.setCursor(2, 1);
+      controller_1.Screen.clearLine(2);
+      // Each cascade motor: its position, or -- if the brain doesn't see a motor on that port
+      char p1[12], p2[12];
+      if (cascade_1.installed()) snprintf(p1, sizeof(p1), "%.0f", cascade_1.position(deg)); else snprintf(p1, sizeof(p1), "--");
+      if (cascade_2.installed()) snprintf(p2, sizeof(p2), "%.0f", cascade_2.position(deg)); else snprintf(p2, sizeof(p2), "--");
+      controller_1.Screen.print("P1 %s P2 %s%s", p1, p2, auto_lowering ? " L2" : "");
+    }
 
     // Claw pneumatic control:
     // Controlled ONLY by Button A as a toggle (Button B removed).
@@ -207,6 +254,9 @@ void runPreAutonomous() {
   claw_state = false;
   toggle_piston.set(false);
   toggle_piston_state = false;
+  // The cascade must be all the way down when the program starts: that's 0 (motors keep their count
+  // between program runs, so without this L2's "lower to 0" could aim somewhere else)
+  cascade.setPosition(0, deg);
   // Autonomous routines for the selector, in the order they appear on the Brain screen
   //addAuton("Left 3 Pin", southAuton);
   addAuton("Side for South", southSideAuto); 

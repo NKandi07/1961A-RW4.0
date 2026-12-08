@@ -25,13 +25,14 @@ motor_group left_chassis = motor_group(left_chassis_rear, left_chassis_front);
 motor right_chassis_rear = motor(PORT4, ratio6_1, false);
 motor right_chassis_front = motor(PORT11, ratio6_1, false);
 motor_group right_chassis = motor_group(right_chassis_rear, right_chassis_front);
-motor right_casc2 = motor(PORT1, ratio6_1, true);
-motor right_casc1 = motor(PORT2, ratio6_1, false);
-motor left_casc1 = motor(PORT10, ratio6_1, true);
-motor_group cascade = motor_group(right_casc1, right_casc2, left_casc1);
-motor right_toggle = motor(PORT3, ratio18_1, true);
-motor left_toggle = motor(PORT9, ratio18_1, false);
-motor_group toggle = motor_group(right_toggle, left_toggle);
+// Cascade lift: ports 1 and 2 (R1 up, R2 down in driver control)
+motor cascade_1 = motor(PORT1, ratio6_1, true);
+motor cascade_2 = motor(PORT2, ratio6_1, false);
+// Port 2 first: a motor_group reads its position from its first motor, and port 1's reading doesn't come through
+motor_group cascade = motor_group(cascade_2, cascade_1);
+// Toggle flaps: port 10, on a ratchet (L1 flips Toggles; R1 / R2 spin it the other way)
+motor toggle_motor = motor(PORT10, ratio18_1, true);
+motor_group toggle = motor_group(toggle_motor);
 // X-drive, mecanum or H-drive: see the docs (Guide > Drive Types) for the motors to make here and
 // the line to add to runPreAutonomous() in custom/src/user.cpp
 
@@ -59,8 +60,9 @@ distance back_sensor = distance(PORT16);
 // USER-CONFIGURABLE PARAMETERS (CHANGE BEFORE USING THIS TEMPLATE)
 // ============================================================================
 
-// Cascade driver-control limits, in motor degrees (keep minimum <= maximum)
-double cascade_min_height = -10000;
+// Cascade driver-control limits, in motor degrees (keep minimum <= maximum), as read by the port 2 motor.
+// 0 is all the way down. Lowering (R2) stops once it's back within 50 deg of 0, so it can't run past the bottom
+double cascade_min_height = 50;
 double cascade_max_height = 10000;
 
 // Distance between the middles of the left and right wheels of the drive (in inches)
