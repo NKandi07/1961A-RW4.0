@@ -35,6 +35,7 @@ bool last_button_x = false;
 
 // L2 edge tracking & auto-lower cascade to 0 deg
 bool last_l2 = false;
+bool last_button_down_arrow = false;
 bool last_button_b = false;
 bool auto_lowering = false;
 int auto_lower_timeout = 0; // Safety timeout ticks (10ms each)
@@ -90,10 +91,10 @@ void runDriver() {
     // Tune feel with driver_curve and driver_deadband in custom/src/robot-config.cpp
 
     // Cascade lift motor control:
-    // - R1: lift up (8.4V)
-    // - R2: lift down (12V), stopping once it's back within 50 deg of 0 (cascade_min_height)
-    // - Up Arrow: Fine adjustment upward (4V)
-    // - Down Arrow: Fine adjustment downward at 70% speed (2.1V instead of 3V)
+    // - R1: lift up
+    // - R2: lift down
+    // - Up Arrow: fine adjustment (4V)
+    // - Down Arrow (press once): lowers the cascade to exactly 0 and stops there
     // - Auto-lift: Automatically raises cascade ~75 deg (~1 inch) after claw grabs
     double cascade_position = cascade.position(deg);
     if (r2 && !r1 && cascade_position > cascade_min_height) {
@@ -106,10 +107,6 @@ void runDriver() {
       auto_lowering = false; // Driver manual input cancels auto-lower
     } else if (button_up_arrow && !button_down_arrow && cascade_position > cascade_min_height) {
       cascade.spin(reverse, 4, volt);
-      auto_lifting = false;  // Driver manual input cancels auto-lift
-      auto_lowering = false; // Driver manual input cancels auto-lower
-    } else if (button_down_arrow && !button_up_arrow && cascade_position < cascade_max_height) {
-      cascade.spin(fwd, 2.1, volt); // 70% of original 3V speed
       auto_lifting = false;  // Driver manual input cancels auto-lift
       auto_lowering = false; // Driver manual input cancels auto-lower
     } else if (auto_lifting) {
@@ -165,6 +162,15 @@ void runDriver() {
         controller_1.Screen.print("P10 %.0frpm %.1fA %.0fC", toggle_motor.velocity(rpm), toggle_motor.current(amp), toggle_motor.temperature(celsius));
       }
     }
+
+    // Down arrow: lower the cascade to 0 (handled by auto_lowering above; R1, R2 or Up cancel it)
+    if (button_down_arrow && !last_button_down_arrow) {
+      auto_lifting = false;
+      auto_lowering = true;
+      auto_lower_timeout = 400; // 4s safety cap
+      auto_lower_side = cascade.position(deg) > 0 ? 1 : -1;
+    }
+    last_button_down_arrow = button_down_arrow;
 
     // L2: turned off (it used to lower the cascade to 0). Remove the /* */ to turn it back on.
     /*

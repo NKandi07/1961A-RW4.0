@@ -61,8 +61,8 @@ distance back_sensor = distance(PORT16);
 // ============================================================================
 
 // Cascade driver-control limits, in motor degrees (keep minimum <= maximum), as read by the port 2 motor.
-// 0 is all the way down. Lowering (R2) stops once it's back within 50 deg of 0, so it can't run past the bottom
-double cascade_min_height = 50;
+// 0 is all the way down (the Down arrow lowers it exactly to 0)
+double cascade_min_height = -10000;
 double cascade_max_height = 10000;
 
 // Distance between the middles of the left and right wheels of the drive (in inches)
