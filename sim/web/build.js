@@ -144,6 +144,7 @@ function main() {
     settings: cfg.settings,
     mechanisms: mech,
     pre_auton_digital_off: preAutonOff(userSrc),
+    driver_code: driverCode(userSrc),
     api: apiFromHeaders(),
   };
   for (const k of ['left', 'right']) if (!cfg.devices[robot.drive[k]]) throw new Error(`robot-config.cpp has no ${robot.drive[k]} motor_group`);
@@ -155,6 +156,20 @@ function main() {
   const s = cfg.settings;
   console.log(`  drive: ${robot.devices.left_chassis.members.length}+${robot.devices.right_chassis.members.length} motors, track ${s.distance_between_wheels} in, wheel_distance_in ${(+s.wheel_distance_in).toFixed(3)}` +
     (mech.drive && mech.drive.inches_per_motor_rev ? `, real travel ${mech.drive.inches_per_motor_rev} in/turn` : ''));
+}
+
+// custom/src/user.cpp without its #includes, runAutonomous() and runPreAutonomous(): the globals and
+// runDriver() that driving practice runs with the driver's controller
+function driverCode(src) {
+  let s = src.replace(/\r\n?/g, '\n').replace(/^\s*#include[^\n]*\n/gm, '');
+  for (const name of ['runAutonomous', 'runPreAutonomous']) {
+    const m = new RegExp(`^void\\s+${name}\\s*\\([^)]*\\)\\s*\\{`, 'm').exec(s);
+    if (!m) continue;
+    let depth = 0, k = s.indexOf('{', m.index);
+    for (; k < s.length; k++) { if (s[k] === '{') depth++; else if (s[k] === '}' && --depth === 0) break; }
+    s = s.slice(0, m.index) + s.slice(k + 1);
+  }
+  return s.trim() + '\n';
 }
 
 if (require.main === module) main();

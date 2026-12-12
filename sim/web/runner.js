@@ -93,6 +93,29 @@
   }
 
 
+  // Driver code from custom/src/user.cpp (globals and runDriver()), made ready for the translator: a
+  // function's static locals become globals (so they keep their value), char buffers become strings and
+  // snprintf(buf, sizeof(buf), ...) becomes buf = sprintf(...)
+  function prepareDriverCode(cpp) {
+    let src = cpp.replace(/\r\n?/g, '\n').replace(/^\s*#include[^\n]*\n/gm, '');
+    // A whole user.cpp: only the globals and runDriver() are wanted
+    for (const name of ['runAutonomous', 'runPreAutonomous']) {
+      const m = new RegExp('^void\\s+' + name + '\\s*\\([^)]*\\)\\s*\\{', 'm').exec(src);
+      if (!m) continue;
+      let depth = 0, k = src.indexOf('{', m.index);
+      for (; k < src.length; k++) { if (src[k] === '{') depth++; else if (src[k] === '}' && --depth === 0) break; }
+      src = src.slice(0, m.index) + src.slice(k + 1);
+    }
+    const hoisted = [];
+    src = src.replace(/^([ \t]+)static\s+((?:const\s+)?\w+\s+\w+\s*=\s*[^;]+;)/gm, (m, ind, decl) => { hoisted.push(decl); return ind + '// (static, above)'; });
+    src = src.replace(/\bchar\s+(\w+)\s*\[[^\]]*\]((?:\s*,\s*\w+\s*\[[^\]]*\])*)\s*;/g, (m, first, rest) => {
+      const names = [first].concat((rest.match(/\w+(?=\s*\[)/g) || []));
+      return 'std::string ' + names.map(n => n + ' = ""').join(', ') + ';';
+    });
+    src = src.replace(/\bsnprintf\s*\(\s*(\w+)\s*,\s*sizeof\s*\(?\s*\w+\s*\)?\s*,/g, '$1 = sprintf(');
+    return hoisted.join('\n') + (hoisted.length ? '\n' : '') + src;
+  }
+
   // Driving practice: the robot runs in real time from the driver's controls.
   // opts: { robot, field, realistic, seed, mode ('match' 1:45 or 'skills' 1:00), alliance, start,
   //   auton (match only: a route that runs the 0:15 Autonomous Period first, from its own start),
@@ -111,6 +134,22 @@
       : { name: mode === 'skills' ? 'Driver Skills practice' : 'Driver control practice', mode, alliance: opts.alliance || 'red', start: opts.start, time: mode === 'skills' ? 60 : 105, driverPeriod: true };
     const { engine, runtime, game, robotCfg } = setup(route, opts);
     const entry = auton ? compileEntry(Object.assign({}, auton), engine, runtime) : null;
+    // The driver's own runDriver() (opts.driverCode), reading opts.pad() as controller_1
+    let runDriverFn = null;
+    if (opts.driverCode) {
+      const compiled = T().compile(prepareDriverCode(opts.driverCode), runtime.rt);
+      runDriverFn = compiled.functions.runDriver;
+      if (typeof runDriverFn !== 'function') throw new Error('No runDriver() in the driver code');
+      let padAt = -1, padNow = null;
+      runtime.setController(() => { const t = engine.hooks.now(); if (t !== padAt) { padAt = t; padNow = opts.pad(); } return padNow; });
+      // The cascade's hard stops: every motor geared with the lift motor stops at the bottom and the top
+      const lp = game.ports.lift, lm = (robotCfg.mechanisms || {}).lift;
+      if (lp >= 0 && lm) {
+        const devs = robotCfg.devices, ports = new Set([lp]);
+        for (const d of Object.values(devs)) if (d.type === 'motor_group' && d.members.some(n => devs[n] && devs[n].port === lp)) for (const n of d.members) if (devs[n]) ports.add(devs[n].port);
+        engine.setLiftStops({ port: lp, ports: [...ports], max: game.liftMax() / (lm.inches_per_deg || 0.0082) });
+      }
+    }
     const rt = runtime.rt, mech = robotCfg.mechanisms || {};
     const lift = mech.lift && rt[mech.lift.name], claw = mech.claw && rt[mech.claw.name], roller = mech.toggle_roller && rt[mech.toggle_roller.name];
     const openWhen = !mech.claw || mech.claw.open_when !== false;
@@ -126,7 +165,7 @@
       engine.startRecording();
       // A countdown first (opts.countdownMs): the clock starts at 0 only after it, so the robot waits
       t0 = clock() + Math.max(0, opts.countdownMs || 0);
-      if (opts.onStart) opts.onStart(engine.result(route.name), game, { countdownLeft: () => Math.max(0, cdEnd - pace()) });
+      if (opts.onStart) opts.onStart(engine.result(route.name), game, { countdownLeft: () => Math.max(0, cdEnd - pace()), controllerScreen: runtime.controllerScreen });
       if (entry) {
         // Autonomous Period: the route runs on its own; the driver's controls do nothing yet
         if (opts.onPhase) opts.onPhase('auton');
@@ -149,6 +188,29 @@
       if (opts.onPhase) opts.onPhase('driver');
       let clawClosed = null;
       const emptySince = {}, armed = {};
+      // Match Loads: one per visit to a Loader's Load Zone, like a human player
+      const humanPlayer = c => {
+        game.loaderSlots().forEach((ld, slot) => {
+          if (!ld.robotIn) { armed[ld.id] = true; delete emptySince[ld.id]; return; }  // Left: the next visit gets one
+          if (armed[ld.id] === false) return;  // Already had this visit's load
+          if (!ld.empty) { armed[ld.id] = false; return; }  // One is already there: that's this visit's
+          const t = engine.hooks.now();
+          if (emptySince[ld.id] === undefined) { emptySince[ld.id] = t; return; }
+          if (t - emptySince[ld.id] < LOAD_DELAY) return;
+          // What's asked for, cut down to what's left
+          const left = game.loadsLeft();
+          const pin = c.loadType !== 'cup' && left.red + left.blue > 0, cup = c.loadType !== 'pin' && left.cups > 0;
+          const type = pin && cup ? rt.LOAD_PIN_CUP : pin ? rt.LOAD_PIN : cup ? rt.LOAD_CUP : -1;
+          if (type >= 0 && rt.matchLoad(type, slot) && opts.onLoad) opts.onLoad(type);
+          armed[ld.id] = false; delete emptySince[ld.id];
+        });
+      };
+      if (runDriverFn) {
+        // The driver's code runs the robot; Match Loads come from another thread
+        engine.spawn(async () => { for (;;) { humanPlayer(opts.input()); await rt.wait(10, rt.msec); } }, 'human player');
+        await runDriverFn();
+        return;
+      }
       for (;;) {
         const c = opts.input();
         // Drive: volts per side
@@ -165,21 +227,7 @@
         if (claw && c.clawClosed !== undefined && c.clawClosed !== clawClosed) { clawClosed = c.clawClosed; claw.set(clawClosed ? !openWhen : openWhen); }
         // Toggle flaps
         if (roller) { if (c.rollerRev) roller.spin(rt.reverse, 100, rt.pct); else if (c.rollerFwd) roller.spin(rt.fwd, 100, rt.pct); else roller.stop(rt.hold); }
-        // Match Loads: one per visit to a Loader's Load Zone
-        game.loaderSlots().forEach((ld, slot) => {
-          if (!ld.robotIn) { armed[ld.id] = true; delete emptySince[ld.id]; return; }  // Left: the next visit gets one
-          if (armed[ld.id] === false) return;  // Already had this visit's load
-          if (!ld.empty) { armed[ld.id] = false; return; }  // One is already there: that's this visit's
-          const t = engine.hooks.now();
-          if (emptySince[ld.id] === undefined) { emptySince[ld.id] = t; return; }
-          if (t - emptySince[ld.id] < LOAD_DELAY) return;
-          // What's asked for, cut down to what's left
-          const left = game.loadsLeft();
-          const pin = c.loadType !== 'cup' && left.red + left.blue > 0, cup = c.loadType !== 'pin' && left.cups > 0;
-          const type = pin && cup ? rt.LOAD_PIN_CUP : pin ? rt.LOAD_PIN : cup ? rt.LOAD_CUP : -1;
-          if (type >= 0 && rt.matchLoad(type, slot) && opts.onLoad) opts.onLoad(type);
-          armed[ld.id] = false; delete emptySince[ld.id];
-        });
+        humanPlayer(c);
         await rt.wait(10, rt.msec);
       }
     }, 'driver');
@@ -192,9 +240,15 @@
       return (pausedAt || n) - t0 - pausedTotal;
     };
     const reason = await engine.run(null, opts.shouldStop, pace);
-    if (reason !== 'stopped by you') engine.endPeriod();
+    if (reason !== 'stopped by you') {
+      // Time's up: the motors stop and the cascade falls with whatever it holds, in real time
+      if (opts.onPhase) opts.onPhase('end');
+      const fallStart = clock();
+      const realWait = ms => new Promise(res => setTimeout(res, ms));
+      await engine.endPeriod(async simMs => { const ahead = simMs - (clock() - fallStart); if (ahead > 0) await realWait(ahead); });
+    }
     return engine.result(route.name);
   }
 
-  root.RWRunner = { runRoute, driveRun };
+  root.RWRunner = { runRoute, driveRun, prepareDriverCode };
 })(typeof window !== 'undefined' ? window : globalThis);

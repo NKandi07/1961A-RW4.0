@@ -76,7 +76,7 @@ void southSideAuto(){
   wait(250, msec);
   cascade.spinToPosition(0, deg);
   wait(250, msec);
-  claw_piston.set(true);
+  setClaw(false);
   wait(500, msec); // Wait for the claw to fully open
   driveTo(5.75, 2000, true, 8);
   cascade.spinToPosition(0, deg);
@@ -84,14 +84,14 @@ void southSideAuto(){
   turnToAngle(210, 2000, true, 8);
   driveTo(-18, 2000, true, 8);
   driveTo(-6.25, 2000, true, 2);
-  claw_piston.set(false);
+  setClaw(true);
   wait(250, msec); // Wait for the claw to fully close
   cascade.spinToPosition(1600, deg);
   wait(250, msec);
   turnToAngle(-22.5, 2000, true, 4);
   driveTo(-12, 2000, true, 8);
   cascade.spinToPosition(400, deg);
-  claw_piston.set(true);
+  setClaw(false);
   wait(1500, msec); // Wait for the claw to fully open
   cascade.spinToPosition(800, deg);*/
 }
@@ -119,7 +119,7 @@ static double lane_drive_ms;  // toLoaderLane's background drive timeout
 void dropOnto(double lift_deg) {
   cascade.spinToPosition(lift_deg, deg);
   wait(150, msec);
-  claw_piston.set(true);
+  setClaw(false);
   wait(100, msec);
 }
 
@@ -154,7 +154,7 @@ void grabFromLoader(double turn_ms, double approach_y, double grab_y) {
   moveToPoint(loader_x, grab_y, -1, 1300, true, 2);
   stopChassis(hold);
   wait(150, msec);
-  claw_piston.set(false);
+  setClaw(true);
   wait(150, msec);
   cascade.setVelocity(80, pct);
   cascade.spinToPosition(LIFT_CLEAR_LOADER, deg, false);
@@ -183,7 +183,7 @@ void backIntoGoal2(double back_past, double nudge) {
 void releaseOnGoal2(double lift_deg) {
   cascade.spinToPosition(lift_deg, deg, false);
   wait(150, msec);
-  claw_piston.set(true);
+  setClaw(false);
   wait(150, msec);
 }
 
@@ -221,7 +221,7 @@ void southSkills(){
   turnToAngle(32.5, 2000, true, 8);
   driveTo(-18, 2000, true, 8);
   driveTo(-7, 1500, true, 2);
-  claw_piston.set(false);
+  setClaw(true);
   wait(150, msec);
   cascade.spinToPosition(350, deg);     // Clear the floor before turning
   cascade.spinToPosition(1600, deg, false);  // Finish lifting while turning and driving
@@ -231,7 +231,7 @@ void southSkills(){
   cascade.spinToPosition(LIFT_ONTO_1_PIN, deg);
   cascade.setVelocity(100, pct);
   wait(200, msec);
-  claw_piston.set(true);
+  setClaw(false);
   wait(100, msec);
 
   // ---- 3. Field stack #2 onto Goal 1 ----
@@ -241,7 +241,7 @@ void southSkills(){
   cascade.spinToPosition(LIFT_DOWN, deg);
   driveTo(-17, 3000, true, 8);
   driveTo(-4, 2000, true, 2);
-  claw_piston.set(false);
+  setClaw(true);
   wait(150, msec);
   cascade.spinToPosition(2000, deg);
   wait(150, msec);                      // Let the cascade settle at the top
@@ -258,7 +258,7 @@ void southSkills(){
   driveTo(-14.5, 3000, true, 8);
   stopChassis(hold);                    // Lock the wheels
   wait(100, msec);                      // Settle before grabbing
-  claw_piston.set(false);
+  setClaw(true);
   wait(100, msec);                      // Extra time to close tight
   cascade.setVelocity(50, pct);
   cascade.spinToPosition(400, deg);     // Clear the floor
@@ -319,16 +319,16 @@ void southSkills(){
   turnToAngle(135, 900, true, 8);
   driveTo(-10, 1500, false, 8);
   cascade.spinToPosition(1000, deg, false);
-  claw_piston.set(true);                // Release without waiting
+  setClaw(false);                // Release without waiting (claw off)
   driveTo(5, 1500, true, 12);
   turnToAngle(320, 900, true, 12);
   cascade.spinToPosition(LIFT_DOWN, deg, false);
   driveTo(-11, 1500, true, 12);
-  claw_piston.set(false);               // Grab without waiting
+  setClaw(true);                // Grab without waiting (claw on)
   turnToAngle(135, 900, true, 8);
   cascade.spinToPosition(1800, deg, false);
   driveTo(-20, 1500, false, 8);
-  claw_piston.set(true);
+  setClaw(false);
 }
 // ==== end of Route Lab: "Skills for South" ====
 
@@ -351,7 +351,7 @@ void southAuton(){
   wait(250, msec);
   cascade.spinToPosition(525, deg);
   wait(250, msec);
-  claw_piston.set(true); // Wait for the claw to fully open, scoring 1st pin (preload)
+  setClaw(false); // Claw off: let go, scoring 1st pin (preload)
   wait(500, msec); 
   // Start driving forward 5.75" in the background
   runAsync([]{ driveTo(6.75, 2000, true, 8); });
@@ -367,7 +367,7 @@ void southAuton(){
   turnToAngle(32.5, 2000, true, 8);
   driveTo(-18, 2000, true, 8);
   driveTo(-7, 1500, true, 2);
-  claw_piston.set(false);
+  setClaw(true);
   wait(250, msec); // Wait for the claw to fully close
   cascade.spinToPosition(350, deg);         // Lift slightly to clear the floor before turning
   cascade.spinToPosition(1600, deg, false); // Finish lifting to 1600 deg async while turning & driving
@@ -377,7 +377,7 @@ void southAuton(){
   cascade.spinToPosition(900, deg);
   cascade.setVelocity(100, pct);
   wait(200, msec);
-  claw_piston.set(true); // Wait for the claw to fully open, scoring 1st field pin-stack
+  setClaw(false); // Claw off: let go, scoring 1st field pin-stack
   wait(500, msec); 
   turnToAngle(225, 2000, true, 5);
   driveTo(15, 3000, true, 8);
@@ -386,7 +386,7 @@ void southAuton(){
   driveTo(-17, 3000, true, 8);
   driveTo(-4, 2000, true, 2);
   wait(250, msec);
-  claw_piston.set(false); //grabs pin
+  setClaw(true); //grabs pin
   wait(250, msec);
   cascade.spinToPosition(2000, deg);
   wait(250, msec); // Wait for the cascade to fully extend
@@ -396,7 +396,7 @@ void southAuton(){
   driveTo(-19, 3000, true, 4);
   cascade.spinToPosition(1700, deg);
   wait(250, msec);
-  claw_piston.set(true); 
+  setClaw(false); 
 }
 
 /*

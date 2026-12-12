@@ -12,6 +12,7 @@
     pct: { t: 'pct' }, volt: { t: 'volt' }, mV: { t: 'mv' }, rpm: { t: 'rpm' }, dps: { t: 'dps' },
     fwd: { t: 'dir', d: 1 }, reverse: { t: 'dir', d: -1 },
     coast: { t: 'brake', b: 0 }, brake: { t: 'brake', b: 1 }, hold: { t: 'brake', b: 2 },
+    amp: { t: 'other' }, celsius: { t: 'other' }, fahrenheit: { t: 'other' }, watt: { t: 'other' }, Nm: { t: 'other' }, InLb: { t: 'other' },
     clockwise: { t: 'turn', d: 1 }, counterclockwise: { t: 'turn', d: -1 }, shortest: { t: 'turn', d: 0 },
   };
   U.seconds = U.sec; U.degrees = U.deg; U.turns = U.rev; U.percent = U.pct; U.forward = U.fwd;
@@ -56,7 +57,7 @@
       isSpinning() { return Math.abs(hw.motorRpm(this.port)) > 1; }
       isDone() { return hw.motorAtTarget(this.port); }
       current() { return 0.5; } voltage() { return 0; } power() { return 0; } torque() { return 0; } efficiency() { return 50; } temperature() { return 30; }
-      setMaxTorque() {} setTimeout() {}
+      setMaxTorque() {} setTimeout() {} installed() { return true; }
       async spinToPosition(target, units, wait = true) {
         hw.motorSpinTo(this.port, toDeg(target, units), hw.motorVelocitySetting(this.port));
         if (wait) while (!hw.motorAtTarget(this.port)) await hw.sleep(10);
@@ -81,7 +82,7 @@
       velocity(units) { return this.motors[0].velocity(units); }
       isSpinning() { return this.motors.some(m => m.isSpinning()); }
       isDone() { return this.motors.every(m => m.isDone()); }
-      current() { return 0.5; } voltage() { return 0; } setMaxTorque() {} setTimeout() {}
+      current() { return 0.5; } voltage() { return 0; } temperature() { return 30; } setMaxTorque() {} setTimeout() {} installed() { return true; }
       async spinToPosition(target, units, wait = true) {
         for (const m of this.motors) await m.spinToPosition(target, units, false);
         if (wait) while (!this.isDone()) await hw.sleep(10);
@@ -622,9 +623,10 @@
     // WHAT ROUTE CODE SEES (through `with`, so these read like the C++ globals)
     // ========================================================================
     const unsupported = name => () => { throw new Error(name + '() isn\'t available in Route Lab yet. Use driveTo, turnToAngle, moveToPoint, boomerang, swing or curveCircle.'); };
-    function printf(fmt, ...args) {
+    // printf-style formatting (printf, snprintf, Screen.print)
+    function format(fmt, ...args) {
       let i = 0;
-      const text = String(fmt).replace(/%[-+0 #]*(\d+)?(?:\.(\d+))?([difsxc%])/g, (m, w, p, c) => {
+      return String(fmt).replace(/%[-+0 #]*(\d+)?(?:\.(\d+))?(?:l|ll|h)?([difsxc%])/g, (m, w, p, c) => {
         if (c === '%') return '%';
         const v = args[i++];
         let s;
@@ -634,8 +636,37 @@
         else s = String(v);
         return w ? s.padStart(+w) : s;
       });
-      log(text.replace(/\n$/, ''));
     }
+    function printf(fmt, ...args) { log(format(fmt, ...args).replace(/\n$/, '')); }
+    // Driver control (src/driver-control.cpp): stick curve and deadband from robot-config.cpp
+    function driverCurve(stick) {
+      if (Math.abs(stick) < (S.driver_deadband ?? 3)) return 0;
+      const k = S.driver_curve ?? 0;
+      if (k <= 0) return stick;
+      const low = Math.exp(-k / 10);
+      return (low + Math.exp((Math.abs(stick) - 100) / 10) * (1 - low)) * stick;
+    }
+    function driverArcade(throttleStick, turnStick) {
+      const t = driverCurve(throttleStick), r = driverCurve(turnStick);
+      let l = t + r, rr = t - r;
+      const big = Math.max(Math.abs(l), Math.abs(rr));
+      if (big > 100) { l = l / big * 100; rr = rr / big * 100; }
+      driveVolts(l * 0.12, rr * 0.12);
+    }
+    function driverTank(leftStick, rightStick) { driveVolts(driverCurve(leftStick) * 0.12, driverCurve(rightStick) * 0.12); }
+    // The controller: no sticks or buttons unless driving practice plugs one in (setController)
+    const ctlScreenLines = ['', '', ''];
+    let ctlRow = 1;
+    const ctlScreen = {
+      setCursor(row) { ctlRow = Math.max(1, Math.min(3, row | 0)); }, clearLine(row) { ctlScreenLines[(row === undefined ? ctlRow : row) - 1] = ''; },
+      clearScreen() { ctlScreenLines.fill(''); }, newLine() { ctlRow = Math.min(3, ctlRow + 1); },
+      print(fmt, ...a) { ctlScreenLines[ctlRow - 1] = (ctlScreenLines[ctlRow - 1] || '') + format(fmt, ...a); },
+    };
+    let ctlInput = () => null;
+    const axis = n => ({ position: () => { const c = ctlInput(); return c ? c.axes[n - 1] || 0 : 0; }, value: () => { const c = ctlInput(); return c ? c.axes[n - 1] || 0 : 0; } });
+    const button = name => ({ pressing: () => { const c = ctlInput(); return !!(c && c.buttons[name]); }, pressed() {}, released() {} });
+    const controller = { Screen: ctlScreen, rumble() {}, Axis1: axis(1), Axis2: axis(2), Axis3: axis(3), Axis4: axis(4) };
+    for (const b of ['L1', 'L2', 'R1', 'R2', 'A', 'B', 'X', 'Y', 'Up', 'Down', 'Left', 'Right']) controller['Button' + b] = button(b);
     const screen = { printAt: (x, y, ...a) => printf(...a), print: (...a) => printf(...a), clearScreen() {}, setCursor() {}, newLine() {}, drawLine() {}, setPenColor() {}, setFillColor() {}, clearLine() {} };
     function thread(fn) { const t = hw.spawn(fn, 'thread'); return { interrupt: () => hw.interrupt(t), join: async () => { while (!t.done) await sleepMsec(10); }, joinable: () => !t.done }; }
 
@@ -643,7 +674,9 @@
       // VEX
       ...U, PORT: n => n - 1,
       Brain: { Screen: screen, timer: () => hw.now() / 1000, Timer: { time: () => hw.now(), value: () => hw.now() / 1000 } },
-      controller_1: new Proxy({}, { get: () => ({ position: () => 0, pressing: () => false, value: () => 0, Screen: screen }) }),
+      controller_1: controller,
+      driverCurve, driverArcade, driverTank, sprintf: format, __fmt: format,
+      runSelectedAuton: () => log('runSelectedAuton: autons don\'t start from driver practice (pick one in the Drive panel to run first)'),
       async wait(t, units) { await hw.sleep(t * (units && units.t === 'time' ? units.k : 1)); },
       async waitUntil(cond) { while (!cond()) await hw.sleep(5); },
       thread, printf, task: { sleep: ms => hw.sleep(ms) },
@@ -681,7 +714,10 @@
       for (const name of cfg.pre_auton_digital_off || []) if (devices[name]) devices[name].set(false);
     }
 
-    return { rt, st, devices, preAuton, getInertialHeading };
+    // Driving practice plugs in the driver's controller: fn() -> { axes: [Axis1..Axis4] (-100..100), buttons: { L1, R1, A, Up, ... } }
+    function setController(fn) { ctlInput = fn || (() => null); }
+
+    return { rt, st, devices, preAuton, getInertialHeading, setController, controllerScreen: () => ctlScreenLines.slice() };
   }
 
   root.RWRuntime = { createRuntime };

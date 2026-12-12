@@ -156,6 +156,14 @@
 
     // ---- Physics, 1 msec at a time ----
     let liftStart = 0, rollerStart = 0;
+    // Driving practice: the cascade stalls at its bottom and top like the real one (encoders stop counting)
+    let liftStops = null;
+    function applyLiftStops() {
+      const m = motorAt(liftStops.port), rel = m.raw_deg - liftStart;
+      const c = Math.max(0, Math.min(liftStops.max, rel));
+      if (c === rel) return;
+      for (const p of liftStops.ports) { const q = motorAt(p); q.raw_deg += c - rel; q.rpm = 0; }
+    }
     function physicsStep(dt) {
       for (const m of motors.values()) {
         if (m.drive) continue;
@@ -169,6 +177,7 @@
         m.rpm += (target - m.rpm) * (1 - Math.exp(-dt / tau));
         m.raw_deg += m.rpm * 6 * dt;
       }
+      if (liftStops) applyLiftStops();
       for (let s = 0; s < 2; s++) {
         const [mode, volts] = sideCommand(s === 0 ? robot.left_ports : robot.right_ports);
         stepDriveSide(model, sides[s], mode, volts, dt);
@@ -369,6 +378,7 @@
 
     return {
       hooks, run, spawn, sleep, belief,
+      setLiftStops(stops) { liftStops = stops; },
       prepare() {
         prepareModel();
         if (game) {
@@ -383,19 +393,28 @@
       stop(reason) { throw new StopRun(reason); },
       // After the routine: every motor stops and the cascade falls, recorded so the replay shows it.
       // Runs until the cascade is down and things settle (at most 1.5 s). Same as sim-engine.cpp's endPeriod().
-      endPeriod() {
+      // tick(ms): optional, for driving practice: awaited every 10 msec so the fall plays in real time
+      endPeriod(tick) {
         if (!game || !recording) return;
         for (const m of motors.values()) { m.mode = 0; m.stop_mode = 0; m.command = 0; }
+        liftStops = null;  // The cascade falls freely
         game.endPeriod();
         if (game.liftHeight() <= 0.001) return;  // Already down: nothing falls, no extra time
         let settled = 0;
-        for (let ms = 0; ms < 1500; ms++) {
+        const step = () => {
           physicsStep(0.001);
           now += 1;
           if (now >= nextRecord) { recordSample(); nextRecord += 10; }
           settled = game.liftHeight() <= 0.001 ? settled + 1 : 0;
-          if (settled >= 50) break;
+          return settled >= 50;
+        };
+        if (tick) {
+          return (async () => {
+            for (let ms = 0; ms < 1500; ms++) { if (step()) break; if (ms % 10 === 9) await tick(ms + 1); }
+            recordSample();
+          })();
         }
+        for (let ms = 0; ms < 1500; ms++) if (step()) break;
         recordSample();
       },
       truePose: () => ({ x: trueX, y: trueY, h: trueH * 180 / PI }),

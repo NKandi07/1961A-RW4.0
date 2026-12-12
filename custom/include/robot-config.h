@@ -6,13 +6,11 @@ extern brain Brain;
 
 // VEXcode devices
 extern controller controller_1;
-extern motor left_chassis1;
-extern motor left_chassis2;
-extern motor left_chassis3;
+extern motor left_chassis_1;
+extern motor left_chassis_2;
 extern motor_group left_chassis;
-extern motor right_chassis1;
-extern motor right_chassis2;
-extern motor right_chassis3;
+extern motor right_chassis_1;
+extern motor right_chassis_2;
 extern motor_group right_chassis;
 extern motor_group cascade;
 extern motor cascade_1;
@@ -20,7 +18,11 @@ extern motor cascade_2;
 extern motor_group toggle;
 extern motor toggle_motor;
 extern digital_out toggle_piston;
-extern digital_out claw_piston;
+extern motor claw_motor;
+extern bool claw_starts_on;
+// The claw (custom/src/user.cpp): setClaw(true) turns it on (grabs and holds), setClaw(false) off (lets go)
+extern bool claw_on;
+void setClaw(bool on);
 extern inertial inertial_sensor;
 extern optical example_optical_sensor;
 extern distance example_distance_sensor;

@@ -8,7 +8,21 @@
 
 // Modify autonomous, driver, or pre-auton code below
 
+// Claw motor (port 8): on = spinning forward to grab and hold, off = stopped, letting go.
+// It starts the way claw_starts_on says (custom/src/robot-config.cpp); A toggles it in driver control
+bool claw_on = claw_starts_on;
+void setClaw(bool on) {
+  claw_on = on;
+  if (on) {
+    claw_motor.spin(forward, 12, volt);
+  } else {
+    claw_motor.stop(coast);
+  }
+}
+
 void runAutonomous() {
+  // The claw starts in its starting state (motors can't run before the match is enabled)
+  setClaw(claw_on);
   // Runs the routine picked on the Brain screen (or with the controller arrows while disabled).
   // Add routines to the list in runPreAutonomous() below.
   runSelectedAuton();
@@ -21,9 +35,7 @@ bool button_a, button_b, button_x, button_y;
 bool button_up_arrow, button_down_arrow, button_left_arrow, button_right_arrow;
 int chassis_flag = 0;
 
-// Pneumatic toggle states and rising-edge tracking variables
-// claw_state: false = closed (initial default), true = open
-bool claw_state = false;
+// Rising-edge tracking for A (claw on / off)
 bool last_button_a = false;
 
 // toggle_piston_state: false = retracted (initial default), true = extended
@@ -52,6 +64,8 @@ const double auto_lift_voltage = 5.0; // Controlled lift speed to prevent moment
 void runDriver() {
   stopChassis(coast);
   heading_correction = false;
+  // The claw keeps the state autonomous left it in (or its starting state)
+  setClaw(claw_on);
 
   while (true) {
     // [-100, 100] for controller stick axis values
@@ -102,14 +116,10 @@ void runDriver() {
       auto_lifting = false;  // Driver manual input cancels auto-lift
       auto_lowering = false; // Driver manual input cancels auto-lower
     } else if (r1 && !r2 && cascade_position < cascade_max_height) {
-      cascade.spin(fwd, 12, volt); // 70% of original 12V speed
+      cascade.spin(forward, 12, volt); // 70% of original 12V speed
       auto_lifting = false;  // Driver manual input cancels auto-lift
       auto_lowering = false; // Driver manual input cancels auto-lower
-    } else if (button_up_arrow && !button_down_arrow && cascade_position > cascade_min_height) {
-      cascade.spin(reverse, 4, volt);
-      auto_lifting = false;  // Driver manual input cancels auto-lift
-      auto_lowering = false; // Driver manual input cancels auto-lower
-    } else if (auto_lifting) {
+    }  else if (auto_lifting) {
       if (auto_lift_delay_timer > 0) {
         auto_lift_delay_timer--;       // Wait for claw pneumatics to seal tight before lifting
         auto_lift_start_pos = cascade.position(deg); // Keep updating start position right until motion begins
@@ -122,13 +132,13 @@ void runDriver() {
         cascade.stop(hold);
       }
     } else if (auto_lowering) {
-      // Drive toward 0 and stop the moment it gets there (or crosses it), so the cascade never runs
-      // past the bottom. 70% voltage, easing off over the last ~50 deg so it doesn't coast through 0.
-      bool reached = auto_lower_side > 0 ? cascade_position <= 0 : cascade_position >= 0;
-      if (!reached && std::fabs(cascade_position) > 3.0 && auto_lower_timeout > 0) {
+      // Lower the same way R2 does (reverse) and stop the moment it gets to 0, so the cascade never
+      // runs past the bottom. Up to 8.4V, easing off over the last ~50 deg so it doesn't coast through 0.
+      // (Port 10 turns with it, like on R2: see the toggle motor below.)
+      if (cascade_position > 3.0 && auto_lower_timeout > 0) {
         auto_lower_timeout--;
-        double volts = std::fmin(8.4, std::fmax(2.0, std::fabs(cascade_position) * 0.17));
-        cascade.spin(cascade_position > 0 ? reverse : fwd, volts, volt);
+        double volts = std::fmin(8.4, std::fmax(2.0, cascade_position * 0.17));
+        cascade.spin(reverse, volts, volt);
       } else {
         auto_lowering = false;
         cascade.stop(hold);
@@ -142,11 +152,11 @@ void runDriver() {
     // - R1 (cascade up): spins the other way
     // - R2 (cascade down): spins the same way as L1, so it moves with the cascade instead of jamming it
     if (l1) {
-      toggle.spin(reverse, 8, volt);
+      toggle.spin(reverse, 12, volt);
     } else if (r1 && !r2) {
-      toggle.spin(fwd, 8, volt);
-    } else if (r2 && !r1) {
-      toggle.spin(reverse, 8, volt);
+      toggle.spin(forward, 12, volt);
+    } else if ((r2 && !r1) || auto_lowering) {
+      toggle.spin(reverse, 12, volt);  // Lowering (R2, L2 or the Down arrow)
     } else {
       toggle.stop(hold);
     }
@@ -173,14 +183,13 @@ void runDriver() {
     last_button_down_arrow = button_down_arrow;
 
     // L2: turned off (it used to lower the cascade to 0). Remove the /* */ to turn it back on.
-    /*
+  
     if (l2 && !last_l2) {
       auto_lifting = false;
       auto_lowering = true;
       auto_lower_timeout = 400; // 4s safety cap
       auto_lower_side = cascade.position(deg) > 0 ? 1 : -1;
     }
-    */
     last_l2 = l2;
 
     // B: the cascade is all the way down right now, so call this 0 (if L2 stops in the wrong place)
@@ -202,13 +211,10 @@ void runDriver() {
       controller_1.Screen.print("P1 %s P2 %s%s", p1, p2, auto_lowering ? " L2" : "");
     }
 
-    // Claw pneumatic control:
-    // Controlled ONLY by Button A as a toggle (Button B removed).
-    // Uses rising-edge detection (triggering only when the button is freshly pressed)
-    // to prevent rapid cycling while the button is held.
+    // Claw motor: A turns it on / off.
+    // Rising-edge detection: one switch per press, not rapid cycling while A is held
     if (button_a && !last_button_a) {
-      claw_state = !claw_state;        // Invert state: open <-> closed
-      claw_piston.set(claw_state);     // Apply new state to 3-wire solenoid B
+      setClaw(!claw_on);
     }
     last_button_a = button_a;          // Update previous button state for edge detection
 
@@ -255,9 +261,8 @@ void runPreAutonomous() {
   // Optional: MCL uses the distance sensors to keep odometry from drifting while driving.
   // Needs field-centered coordinates, so start each auton with setPose() at the real field position.
   // startMcl();
-  // Initialize pneumatics to known initial states (closed/retracted)
-  claw_piston.set(false);
-  claw_state = false;
+  // The claw's starting state (it spins once the match is enabled), and the toggle piston retracted
+  claw_on = claw_starts_on;
   toggle_piston.set(false);
   toggle_piston_state = false;
   // The cascade must be all the way down when the program starts: that's 0 (motors keep their count

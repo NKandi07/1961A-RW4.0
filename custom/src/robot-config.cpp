@@ -19,42 +19,46 @@ controller controller_1 = controller(primary);
 // Override (2026-27) rule R11 caps drivetrain motors at 55W total, e.g. 4 x 11W, 5 x 11W, or 4 x 11W + 2 x 5.5W.
 // Drive encoder readings come from the FIRST motor in each motor_group, so with mixed motors
 // list an 11W motor first and set wheel_distance_in for that motor's gearing.
-motor left_chassis_rear = motor(PORT7, ratio6_1, true);
-motor left_chassis_front = motor(PORT20, ratio6_1, true);
-motor_group left_chassis = motor_group(left_chassis_rear, left_chassis_front);
-motor right_chassis_rear = motor(PORT4, ratio6_1, false);
-motor right_chassis_front = motor(PORT11, ratio6_1, false);
-motor_group right_chassis = motor_group(right_chassis_rear, right_chassis_front);
-// Cascade lift: ports 1 and 2 (R1 up, R2 down in driver control)
-motor cascade_1 = motor(PORT1, ratio6_1, true);
-motor cascade_2 = motor(PORT2, ratio6_1, false);
+// Drive: all 6:1 (600 rpm). Chassis 1 is listed first in each group, so the drive encoders read it
+motor left_chassis_1 = motor(PORT9, ratio6_1, true);
+motor left_chassis_2 = motor(PORT16, ratio6_1, true);
+motor_group left_chassis = motor_group(left_chassis_1, left_chassis_2);
+motor right_chassis_1 = motor(PORT3, ratio6_1, false);
+motor right_chassis_2 = motor(PORT14, ratio6_1, false);
+motor_group right_chassis = motor_group(right_chassis_1, right_chassis_2);
+// Cascade lift: ports 1 and 2, 18:1 (R1 up, R2 down in driver control)
+motor cascade_1 = motor(PORT1, ratio18_1, true);
+motor cascade_2 = motor(PORT2, ratio18_1, false);
 // Port 2 first: a motor_group reads its position from its first motor, and port 1's reading doesn't come through
 motor_group cascade = motor_group(cascade_2, cascade_1);
-// Toggle flaps: port 10, on a ratchet (L1 flips Toggles; R1 / R2 spin it the other way)
+// Toggle flaps: port 10, 18:1, on a ratchet (L1 flips Toggles; R1 / R2 spin it the other way)
 motor toggle_motor = motor(PORT10, ratio18_1, true);
 motor_group toggle = motor_group(toggle_motor);
+// Claw: port 8, 6:1 (600 rpm). On (spinning forward) grabs and holds, off lets go: setClaw(true / false)
+// in custom/src/user.cpp, and A toggles it in driver control. If "on" spins the wrong way, flip false to true
+motor claw_motor = motor(PORT8, ratio6_1, false);
 // X-drive, mecanum or H-drive: see the docs (Guide > Drive Types) for the motors to make here and
 // the line to add to runPreAutonomous() in custom/src/user.cpp
 
-inertial inertial_sensor = inertial(PORT8);
+inertial inertial_sensor = inertial(PORT4);
 optical example_optical_sensor = optical(PORT5);
 distance example_distance_sensor = distance(PORT6);
 digital_out example_piston = digital_out(Brain.ThreeWirePort.C);
 digital_out toggle_piston = digital_out(Brain.ThreeWirePort.A);
-digital_out claw_piston = digital_out(Brain.ThreeWirePort.B);
 
 
 // Format is rotation(port, reversed)
 // just set these to random ports if you don't use tracking wheels
 rotation horizontal_tracker = rotation(PORT19, false);
-rotation vertical_tracker = rotation(PORT12, false);
+rotation vertical_tracker = rotation(PORT20, false);
 
 // Distance reset sensors
 // Set these to random ports if you are not using distance resets
+// (left and back moved off 14 and 16, which are drive motors now)
 distance front_sensor = distance(PORT13);
-distance left_sensor = distance(PORT14);
+distance left_sensor = distance(PORT17);
 distance right_sensor = distance(PORT15);
-distance back_sensor = distance(PORT16);
+distance back_sensor = distance(PORT18);
 
 // ============================================================================
 // USER-CONFIGURABLE PARAMETERS (CHANGE BEFORE USING THIS TEMPLATE)
@@ -64,6 +68,10 @@ distance back_sensor = distance(PORT16);
 // 0 is all the way down (the Down arrow lowers it exactly to 0)
 double cascade_min_height = -10000;
 double cascade_max_height = 10000;
+
+// The claw's state when the program starts: true = on (spinning, holding the preload), false = off.
+// Autonomous starts with the claw this way; driver control keeps whatever state the claw is in
+bool claw_starts_on = true;
 
 // Distance between the middles of the left and right wheels of the drive (in inches)
 // (mecanum: plus the distance between the front and back wheels, see the docs: Guide > Drive Types)

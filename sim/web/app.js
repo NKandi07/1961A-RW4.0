@@ -868,14 +868,47 @@
     // Standard gamepad buttons: 0 A, 1 B, 2 X, 3 Y, 4 L1, 5 R1, 6 L2, 7 R2, 8 Back, 9 Start
     pad: { liftUp: 5, liftDown: 7, claw: 0, clawClose: 0, clawOpen: 1, roller: 4, rollerRev: 6, pinOnly: 2, pause: 9, restart: 8 },
   };
+  // "My driver code": the robot runs runDriver() from user.cpp, and the keyboard and gamepad act as a
+  // V5 Controller. Gamepads use their standard layout in the V5's places: shoulders L1 / R1 / L2 / R2,
+  // D-pad Up / Down / Left / Right, face buttons A right, B bottom, X top, Y left.
+  const V5_INPUTS = [
+    ['Axis3+', 'Left stick up (Axis3)'], ['Axis3-', 'Left stick down (Axis3)'], ['Axis4-', 'Left stick left (Axis4)'], ['Axis4+', 'Left stick right (Axis4)'],
+    ['Axis2+', 'Right stick up (Axis2)'], ['Axis2-', 'Right stick down (Axis2)'], ['Axis1-', 'Right stick left (Axis1)'], ['Axis1+', 'Right stick right (Axis1)'],
+    ['R1', 'R1'], ['R2', 'R2'], ['L1', 'L1'], ['L2', 'L2'],
+    ['A', 'A'], ['B', 'B'], ['X', 'X'], ['Y', 'Y'],
+    ['Up', 'D-pad Up'], ['Down', 'D-pad Down'], ['Left', 'D-pad Left'], ['Right', 'D-pad Right'],
+  ];
+  const V5_KEY_DEFAULTS = {
+    'Axis3+': ['KeyW'], 'Axis3-': ['KeyS'], 'Axis4-': [], 'Axis4+': [], 'Axis2+': [], 'Axis2-': [], 'Axis1-': ['KeyA', 'ArrowLeft'], 'Axis1+': ['KeyD', 'ArrowRight'],
+    R1: ['ArrowUp'], R2: ['ArrowDown'], L1: ['KeyR'], L2: ['KeyQ'], A: ['KeyF'], B: ['KeyB'], X: ['KeyX'], Y: ['KeyY'],
+    Up: ['Digit1'], Down: ['Space'], Left: ['KeyE'], Right: ['Digit2'],
+  };
+  // Standard gamepad button numbers for the V5 buttons, and for practice (Back restart, Start pause, left stick click: Pin only)
+  const V5_PAD = { L1: 4, R1: 5, L2: 6, R2: 7, A: 1, B: 0, X: 3, Y: 2, Up: 12, Down: 13, Left: 14, Right: 15 };
+  const V5_PRACTICE_PAD = { pause: 9, restart: 8, pinOnly: 10 };
+  // A real V5 Controller plugged in by USB shows up as a gamepad ("V5 GAME PAD", USB 2888:0503): sticks X, Y, Z, Rz
+  // and its buttons in VEX's order L1 L2 R1 R2 Up Down Left Right X B Y A
+  const isV5Pad = p => !!p && /2888|V5 ?GAME ?PAD|VEX/i.test(p.id || '');
+  const PAD_MAPS = {
+    v5: { buttons: { L1: 0, L2: 1, R1: 2, R2: 3, Up: 4, Down: 5, Left: 6, Right: 7, X: 8, B: 9, Y: 10, A: 11 }, axes: { Axis1: [2, 1], Axis2: [3, -1], Axis3: [1, -1], Axis4: [0, 1] } },
+    standard: { buttons: V5_PAD, axes: { Axis1: [2, 1], Axis2: [3, -1], Axis3: [1, -1], Axis4: [0, 1] } },
+  };
+  // Button setups the driver made (Controls: Set up controller), per controller id
+  let padMaps = local('padMaps') || {};
+  const savedMap = pad => (pad && padMaps[pad.id]) || null;
+  const activePad = () => { const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : []; return pads.find(isV5Pad) || pads[0] || null; };
+  const PRACTICE_ACTIONS = ['pinOnly', 'pause', 'restart'];
   const driveCfg = (() => {
     const c = local('controls') || {}, keys = {};
     // Older saves kept one key per action (a string) and other actions
     const old = c.v === 2 ? (c.keys || {}) : {};
     for (const a of Object.keys(DRIVE_DEFAULTS.keys)) keys[a] = Array.isArray(old[a]) ? old[a].slice() : DRIVE_DEFAULTS.keys[a].slice();
     const pad = Object.assign({}, DRIVE_DEFAULTS.pad, c.v === 2 ? (c.pad || {}) : {});
-    return Object.assign({}, DRIVE_DEFAULTS, c.v === 2 ? c : {}, { v: 2, keys, pad });
+    const v5keys = {};
+    for (const [k] of V5_INPUTS) v5keys[k] = c.v5keys && Array.isArray(c.v5keys[k]) ? c.v5keys[k].slice() : V5_KEY_DEFAULTS[k].slice();
+    return Object.assign({ driveWith: 'code' }, DRIVE_DEFAULTS, c.v === 2 ? c : {}, { v: 2, keys, pad, v5keys });
   })();
+  const codeMode = () => driveCfg.driveWith !== 'lab';
   const saveDriveCfg = () => local('controls', driveCfg);
   const keyName = code => !code ? '—' : code.replace(/^Key/, '').replace(/^Digit/, '').replace('ArrowUp', '↑').replace('ArrowDown', '↓').replace('ArrowLeft', '←').replace('ArrowRight', '→');
   const keysName = list => (list && list.length ? list.map(keyName).join(' / ') : '—');
@@ -902,12 +935,13 @@
   }
   // Gamepad buttons: new presses and releases (polled every frame and every robot step)
   function pollPad() {
-    const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
-    const pad = pads[0];
+    const pad = activePad();
     if (!pad) return null;
+    const code = codeMode();
+    if (code && isV5Pad(pad)) return pad;  // Every V5 button belongs to the driver code (P / L on the keyboard pause and restart)
     pad.buttons.forEach((b, i) => {
-      for (const a of PRESS_ACTIONS) {
-        if (driveCfg.pad[a] !== i || !actionUsed((DRIVE_ACTIONS.find(x => x[0] === a) || [])[2])) continue;
+      for (const a of code ? PRACTICE_ACTIONS : PRESS_ACTIONS) {
+        if (code ? V5_PRACTICE_PAD[a] !== i : (driveCfg.pad[a] !== i || !actionUsed((DRIVE_ACTIONS.find(x => x[0] === a) || [])[2]))) continue;
         if (b.pressed && !padPrev[i]) drivePress(a);
         if (!b.pressed && padPrev[i]) driveRelease(a);
       }
@@ -941,8 +975,55 @@
       rollerRev: k('roller') || btn('roller'), rollerFwd: k('rollerRev') || btn('rollerRev'),
       clawClosed: drv.clawClosed, loadType: drv.loadType };
   }
-  // The used action a key belongs to, if any
-  function keyActions(code) { return DRIVE_ACTIONS.filter(([a, , only]) => actionUsed(only) && (driveCfg.keys[a] || []).includes(code)).map(x => x[0]); }
+  // The V5 Controller right now, for the driver's runDriver(): Axis1..Axis4 (-100..100) and the buttons
+  function v5Pad() {
+    const axes = [0, 0, 0, 0], buttons = {};
+    if (drv.paused) return { axes, buttons };
+    const k = name => (driveCfg.v5keys[name] || []).some(c => held.has(c));
+    for (let n = 1; n <= 4; n++) axes[n - 1] = ((k('Axis' + n + '+') ? 100 : 0) - (k('Axis' + n + '-') ? 100 : 0));
+    const pad = activePad(), v5 = isV5Pad(pad), map = pad && PAD_MAPS[v5 ? 'v5' : 'standard'];
+    // The V5's right stick up/down is HID Rz: axis 5 where the browser lists axes by usage (Windows: 10 axes,
+    // the D-pad's hat switch last), axis 3 where it lists only the axes there are (Chromebooks, Linux)
+    const wide = v5 && pad.axes.length >= 10;
+    const axisOf = n => (v5 && n === 2) ? [wide ? 5 : 3, -1] : map.axes['Axis' + n];
+    const mine = savedMap(pad);
+    if (pad) for (let n = 1; n <= 4; n++) { const [i, s] = (mine && mine.axes['Axis' + n]) || axisOf(n); axes[n - 1] += (+pad.axes[i] || 0) * s * 100; }
+    for (let i = 0; i < 4; i++) axes[i] = Math.round(Math.max(-100, Math.min(100, axes[i])));
+    // The V5's D-pad as a hat switch: one axis (-1 up, then clockwise in steps of 2/7; 1.29 when let go), or two (x, y)
+    const hat = { Up: false, Down: false, Left: false, Right: false };
+    if (mine) { /* the setup has every button */ } else if (v5 && wide) {
+      const h = +pad.axes[9];
+      if (h >= -1.05 && h <= 1.05) {
+        const dir = Math.round((h + 1) / (2 / 7));  // 0 up, 1 up-right, 2 right, ... 7 up-left
+        hat.Up = dir === 7 || dir <= 1; hat.Right = dir >= 1 && dir <= 3; hat.Down = dir >= 3 && dir <= 5; hat.Left = dir >= 5 && dir <= 7;
+      }
+    } else if (v5 && pad.axes.length >= 6) {
+      const hx = +pad.axes[4] || 0, hy = +pad.axes[5] || 0;
+      hat.Left = hx < -0.5; hat.Right = hx > 0.5; hat.Up = hy < -0.5; hat.Down = hy > 0.5;
+    }
+    for (const [name] of V5_INPUTS) {
+      if (name.startsWith('Axis')) continue;
+      const m = mine && mine.buttons[name];
+      if (m !== undefined && m !== null) {
+        // A button number, or a D-pad that's a hat switch: an axis at a value
+        buttons[name] = k(name) || (typeof m === 'number' ? !!(pad.buttons[m] && pad.buttons[m].pressed) : Math.abs((+pad.axes[m.a]) - m.v) < 0.1);
+        continue;
+      }
+      const b = pad && pad.buttons[map.buttons[name]];
+      buttons[name] = k(name) || !!(b && b.pressed) || !!hat[name];
+    }
+    return { axes, buttons };
+  }
+  // The used actions a key belongs to, if any (with my driver code: practice actions and V5 inputs)
+  function keyActions(code) {
+    if (codeMode()) {
+      return PRACTICE_ACTIONS.filter(a => (driveCfg.keys[a] || []).includes(code))
+        .concat(V5_INPUTS.filter(([n]) => (driveCfg.v5keys[n] || []).includes(code)).map(x => 'v5:' + x[0]));
+    }
+    return DRIVE_ACTIONS.filter(([a, , only]) => actionUsed(only) && (driveCfg.keys[a] || []).includes(code)).map(x => x[0]);
+  }
+  // The driver code to run: user.cpp as last built, or an updated copy pasted in the Controls menu
+  const driverCodeSource = () => local('driverCode') || (state.robot && state.robot.driver_code) || '';
 
   // Routes that can run the Autonomous Period first: each Match route's start function, and its other
   // functions without parameters (a route can hold several autons)
@@ -992,6 +1073,11 @@
     $('driveStart').textContent = 'Stop'; $('runBtn').disabled = true;
     $('driveHud').textContent = 'Starting…';
     let live = null, game = null, raf = 0, lastDraw = 0, lastHud = '', phase = auton ? 'auton' : 'driver';
+    const useCode = codeMode() && !!driverCodeSource();
+    const padNow = activePad();
+    if (useCode && padNow && !savedMap(padNow)) consoleLine('Your controller isn\'t set up yet, so its buttons may be mixed up: Controls… → Set up controller (about 20 seconds).', 'warn');
+    let ctlScreen = () => null, lastScreen = '';
+    $('v5screen').hidden = !useCode; $('v5screen').textContent = '';
     // Countdown: 3, 2, 1, GO! (with beeps), then the clock starts
     let countdownLeft = () => 0, shownCount = null, goUntil = 0, audio = null;
     function beep(freq, ms) {
@@ -1027,7 +1113,7 @@
       const end = phase === 'auton' ? 15 : (mode === 'skills' ? 60 : (auton ? 120 : 105)), left = Math.max(0, end - s[0]);
       const sc = game.scoreNow();
       setText('sbTime', `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`);
-      setText('sbPeriod', drv.paused ? 'PAUSED' : mode === 'skills' ? 'DRIVER SKILLS' : phase === 'auton' ? 'AUTONOMOUS' : 'DRIVER CONTROL');
+      setText('sbPeriod', phase === 'end' ? 'FINAL' : drv.paused ? 'PAUSED' : mode === 'skills' ? 'DRIVER SKILLS' : phase === 'auton' ? 'AUTONOMOUS' : 'DRIVER CONTROL');
       $('scoreboard').classList.toggle('paused', drv.paused);
       if (mode === 'skills') {
         const b = sc.bySide || { red: 0, blue: 0, mid: 0 };
@@ -1058,48 +1144,133 @@
           (mode === 'skills' ? `${sc.skills} pts` : `red ${sc.red} – blue ${sc.blue}`) + ` · lift ${fmt(s[13], 1)}″ · claw ${s[14] ? 'closed' : 'open'}` +
           ` · next load: ${drv.loadType === 'pin' ? 'Pin only (G)' : 'Pin + Cup'} (${ml.red + ml.blue} Pins, ${ml.cups} Cups left)`;
         if (hud !== lastHud) { $('driveHud').textContent = hud; lastHud = hud; updateScoreboard(); }
+        // The V5 Controller's screen, as the driver code prints it
+        const lines = ctlScreen();
+        const scr = lines ? lines.map(x => x || ' ').join('\n') : '';
+        if (scr !== lastScreen) { $('v5screen').textContent = scr; lastScreen = scr; }
       }
     };
     raf = requestAnimationFrame(frame);
+    let timeUp = false, result = null;
     try {
       const d = state.draft;
-      const result = await window.RWRunner.driveRun({
+      result = await window.RWRunner.driveRun({
         robot: robotForRuns(), field: state.field, realistic: $('realistic').checked, seed: Math.max(1, Math.round(+$('seed').value || 1)),
         mode, alliance: d ? d.alliance : 'red', start: d ? d.start : { x: -35, y: -60, heading: 0 },
         input: driveInput, isPaused: () => drv.paused, shouldStop: () => state.driveStop, auton,
+        driverCode: useCode ? driverCodeSource() : null, pad: v5Pad,
         onPhase: p => { phase = p; held.clear();  },
         log: t => consoleLine(t),
         countdownMs: 3000,
-        onStart: (l, g, c) => { live = l; live.live = true; game = g; if (c) countdownLeft = c.countdownLeft; },
+        onStart: (l, g, c) => { live = l; live.live = true; game = g; if (c) { countdownLeft = c.countdownLeft; if (c.controllerScreen) ctlScreen = c.controllerScreen; } },
         onLoad: () => { drv.loadType = 'pin_cup'; },  // Pin only is for the next one
       });
       if (!drv.restart) {
         state.prevRun = state.lastRun || state.prevRun;
         state.lastRun = result;
-        viewer.setData(result, null);
-        setPlayback(result);
+        // Time ran out: the field stays as it ended, with the final score over it (Try again / Exit)
+        timeUp = result.reason !== 'stopped by you';
+        if (timeUp) { viewer.setLive(live); updateScoreboard(); }
+        else { viewer.setData(result, null); setPlayback(result); }
         renderResults(result);
         const sc = result.game.score;
         consoleLine(`Driving practice (${mode === 'skills' ? 'Driver Skills' : auton ? auton.name + ' + driver control' : 'driver control'}) finished after ${fmt(Math.min(result.samples[result.samples.length - 1][0], result.limit), 2)} s. Score ${mode === 'skills' ? sc.skills + ' pts' : sc.red + '–' + sc.blue}. Press Play to watch it back.`, 'ok');
       }
     } catch (e) {
-      consoleLine('Driving practice stopped: ' + (e.message || e), 'err');
+      consoleLine('Driving practice stopped: ' + (e.message || e) + (useCode ? ' (in your driver code: runDriver() from user.cpp)' : ''), 'err');
     } finally {
       cancelAnimationFrame(raf);
       state.driving = false;
       const again = drv.restart;
       $('countdown').hidden = true;
-      if (!again) { document.body.classList.remove('driving3d'); $('scoreboard').hidden = true; viewer.setDriverView(false); }
       $('driveStart').textContent = 'Start'; $('runBtn').disabled = false;
-      $('driveHud').textContent = 'Click Start, then drive: WASD, ↑↓ cascade, F claw, R toggles, P pause, L restart (Controls… to change).';
+      $('driveHud').textContent = driveHint();
       updateStopBtn();
-      if (again) setTimeout(startDriving, 0);
+      if (timeUp && !again) setTimeout(() => showFinal(result, mode, auton), 700);
+      else {
+        if (!again) endDrivingView();
+        if (again) setTimeout(startDriving, 0);
+      }
     }
   }
+  // Leaving driving practice's full-field view
+  function endDrivingView() {
+    $('v5screen').hidden = true; $('finalScore').hidden = true;
+    document.body.classList.remove('driving3d'); $('scoreboard').hidden = true; viewer.setDriverView(false);
+  }
+  // The final score, over the field as the period ended: Try again (Enter) or Exit (Esc)
+  let finalShown = null;
+  function showFinal(result, mode, auton) {
+    if (state.driving) return;
+    const sc = result.game.score, box = $('finalScore');
+    $('fsTitle').textContent = mode === 'skills' ? 'Driver Skills: final score' : (auton ? 'Match (' + auton.name + ' + driver control): final' : 'Match: final');
+    const main = $('fsMain'), sub = $('fsSub');
+    if (mode === 'skills') {
+      const b = sc.bySide || {};
+      main.replaceChildren(el('span', 'fs-total', String(sc.skills)), el('span', 'fs-unit', 'points'));
+      sub.textContent = `Red side ${b.red ?? 0} · Blue side ${b.blue ?? 0}` + (b.mid ? ` · Midfield ${b.mid}` : '');
+    } else {
+      main.replaceChildren(el('span', 'fs-red', String(sc.red)), el('span', 'fs-dash', '–'), el('span', 'fs-blue', String(sc.blue)));
+      sub.textContent = sc.red === sc.blue ? 'Tie' : (sc.red > sc.blue ? 'Red wins by ' + (sc.red - sc.blue) : 'Blue wins by ' + (sc.blue - sc.red));
+    }
+    box.hidden = false;
+    finalShown = result;
+    $('fsAgain').focus();
+  }
+  function closeFinal(again) {
+    const result = finalShown;
+    finalShown = null;
+    $('finalScore').hidden = true;
+    if (again) { startDriving(); return; }
+    endDrivingView();
+    if (result) { viewer.setData(result, null); setPlayback(result); }
+  }
 
+  function driveHint() {
+    return codeMode()
+      ? 'Click Start: your runDriver() from user.cpp drives. Plug in your V5 Controller by USB, or keys: WASD sticks, ↑ R1, ↓ R2, R L1, Q L2, F A, Space Down, E Left · P pause, L restart.'
+      : 'Click Start, then drive: WASD, ↑↓ cascade, F claw, R toggles, P pause, L restart (Controls… to change).';
+  }
+  // A key button that rebinds an entry of a key list (keys or v5keys)
+  function keyButtons(list, a, label) {
+    const keys = el('span', 'ctl-keys');
+    const capturing = capture && capture.a === a && capture.kind === 'key';
+    const kb = el('button', 'ctl-key', capturing ? (capture.add ? 'Press another…' : 'Press a key…') : keysName(list[a]));
+    kb.type = 'button'; kb.title = 'Click, then press the key for ' + label + ' (Esc: no key)';
+    kb.addEventListener('click', () => { capture = { a, kind: 'key', add: false, list }; renderControlsMenu(); });
+    const add = el('button', 'ctl-key ctl-add', '+');
+    add.type = 'button'; add.title = 'Add another key for ' + label;
+    add.addEventListener('click', () => { capture = { a, kind: 'key', add: true, list }; renderControlsMenu(); });
+    keys.append(kb, add);
+    return keys;
+  }
   function renderControlsMenu() {
     const box = $('controlsList');
     box.replaceChildren();
+    const code = codeMode();
+    $('ctlDriveWith').value = code ? 'code' : 'lab';
+    for (const id of ['ctlLabRow1', 'ctlLabRow2']) $(id).hidden = code;
+    $('ctlCodeRow').hidden = !code;
+    $('ctlCols').children[0].textContent = code ? 'V5 Controller' : 'Action';
+    if (code) {
+      const padOf = n => n.startsWith('Axis') ? ({ 'Axis3': 'left stick', 'Axis4': 'left stick', 'Axis1': 'right stick', 'Axis2': 'right stick' })[n.slice(0, 5)] : padName(V5_PAD[n]);
+      for (const [n, label] of V5_INPUTS) {
+        const row = el('div', 'ctl-row');
+        row.append(el('span', null, label), keyButtons(driveCfg.v5keys, n, label), el('span', 'ctl-note', padOf(n)));
+        box.append(row);
+      }
+      for (const a of PRACTICE_ACTIONS) {
+        const label = DRIVE_ACTIONS.find(x => x[0] === a)[1];
+        const row = el('div', 'ctl-row');
+        row.append(el('span', null, label), keyButtons(driveCfg.keys, a, label), el('span', 'ctl-note', padName(V5_PRACTICE_PAD[a]) + (a === 'pinOnly' ? ' (L3)' : '')));
+        box.append(row);
+      }
+      const pasted = !!local('driverCode');
+      $('ctlCodeSrc').textContent = pasted ? 'Using the user.cpp you pasted here.' : 'Using user.cpp as of the last build.';
+      $('ctlCodeClear').hidden = !pasted;
+      $('ctlPadNote').textContent = 'Your runDriver() runs as it does on the robot, with the stick curve and deadband from robot-config.cpp. Plug your V5 Controller into this computer by USB (turned on, press a button once so the browser sees it) and drive with it as on the robot. Other gamepads (Xbox, PlayStation, …) work too, their buttons where the V5\'s are (A right, B bottom, X top, Y left), or use the keys. Match Loads go in on their own at an empty Loader.';
+      return;
+    }
     for (const [a, label, only] of DRIVE_ACTIONS) {
       if (!actionUsed(only)) continue;
       const row = el('div', 'ctl-row');
@@ -1130,6 +1301,79 @@
     $('ctlPadNote').textContent = (driveCfg.style === 'tank' ? 'Gamepad: left stick drives the left side, right stick the right side.' : 'Gamepad: left stick forward/back, right stick left/right turns.') +
       ' Match Loads go in on their own when the robot is near its empty Loader (Pin + Cup; the Pin-only key changes just the next one).';
   }
+  // Set up controller: push each stick and press each button when asked; saved for this controller
+  const PAD_SETUP_STEPS = [
+    ['Axis3', 'Push the LEFT stick UP (and hold it)'], ['Axis4', 'Push the LEFT stick RIGHT'], ['Axis2', 'Push the RIGHT stick UP'], ['Axis1', 'Push the RIGHT stick RIGHT'],
+    ['R1', 'Press R1'], ['R2', 'Press R2'], ['L1', 'Press L1'], ['L2', 'Press L2'], ['A', 'Press A'], ['B', 'Press B'], ['X', 'Press X'], ['Y', 'Press Y'],
+    ['Up', 'Press the D-pad UP arrow'], ['Down', 'Press the D-pad DOWN arrow'], ['Left', 'Press the D-pad LEFT arrow'], ['Right', 'Press the D-pad RIGHT arrow'],
+  ];
+  let padSetup = null;
+  function startPadSetup() {
+    const pad = activePad();
+    if (!pad) { $('padSetupMsg').textContent = 'No controller seen yet: plug it in, turn it on, press any button on it, then click Set up again.'; return; }
+    padSetup = { id: pad.id, i: 0, map: { buttons: {}, axes: {} }, rest: null, waitRelease: true };
+    $('padSetupSkip').hidden = false; $('padSetupCancel').hidden = false;
+    clearInterval(startPadSetup.timer); startPadSetup.timer = setInterval(stepPadSetup, 30); stepPadSetup();
+  }
+  function endPadSetup(text) {
+    padSetup = null; clearInterval(startPadSetup.timer);
+    $('padSetupSkip').hidden = true; $('padSetupCancel').hidden = true; $('padSetupMsg').textContent = text || '';
+  }
+  function nextPadStep() {
+    const s = padSetup;
+    s.i++; s.waitRelease = true;
+    if (s.i < PAD_SETUP_STEPS.length) return;
+    padMaps = Object.assign({}, padMaps, { [s.id]: s.map }); local('padMaps', padMaps);
+    endPadSetup('Saved. Check it: press buttons and watch "your code reads" above. Set up again any time.');
+  }
+  function stepPadSetup() {
+    const s = padSetup;
+    if (!s) return;
+    if ($('controlsMenu').hidden) { endPadSetup(); return; }
+    const pad = (navigator.getGamepads ? Array.from(navigator.getGamepads()) : []).find(p => p && p.id === s.id);
+    if (!pad) { $('padSetupMsg').textContent = 'The controller went away: plug it back in and press a button.'; return; }
+    const axes = Array.from(pad.axes, v => +v || 0), pressed = pad.buttons.map(b => b.pressed);
+    const [name, prompt] = PAD_SETUP_STEPS[s.i];
+    const head = `Step ${s.i + 1} of ${PAD_SETUP_STEPS.length}: `;
+    if (s.waitRelease) {
+      const moved = s.rest && axes.some((v, i) => Math.abs(v - s.rest[i]) > 0.3);
+      if (pressed.some(Boolean) || moved) { $('padSetupMsg').textContent = head + 'let go of everything…'; return; }
+      if (!s.rest) s.rest = axes;
+      s.waitRelease = false;
+    }
+    $('padSetupMsg').textContent = head + prompt;
+    const sticks = Object.values(s.map.axes).map(x => x[0]);
+    if (name.startsWith('Axis')) {
+      let best = -1, far = 0;
+      axes.forEach((v, i) => { if (Math.abs(s.rest[i]) > 1.01) return; const d = Math.abs(v - s.rest[i]); if (d > far) { far = d; best = i; } });
+      if (far > 0.6) { s.map.axes[name] = [best, Math.sign(axes[best] - s.rest[best])]; nextPadStep(); }
+      return;
+    }
+    const j = pressed.findIndex(Boolean);
+    if (j >= 0) { s.map.buttons[name] = j; nextPadStep(); return; }
+    // A D-pad sent as a hat switch: an axis that isn't a stick moves to a value
+    const k = axes.findIndex((v, i) => !sticks.includes(i) && Math.abs(v - s.rest[i]) > 0.2);
+    if (k >= 0) { s.map.buttons[name] = { a: k, v: +axes[k].toFixed(3) }; nextPadStep(); }
+  }
+  // Controls menu: what the controller sends right now, and what the driver code reads from it
+  function watchPad() {
+    clearInterval(watchPad.timer);
+    const show = () => {
+      if ($('controlsMenu').hidden) { clearInterval(watchPad.timer); return; }
+      const pad = activePad(), box = $('padStatus');
+      let t;
+      if (!pad) t = 'No controller seen yet: plug it in (turned on) and press any button on it.';
+      else {
+        const raw = pad.buttons.map((b, i) => (b.pressed ? i : -1)).filter(i => i >= 0);
+        const v = codeMode() ? v5Pad() : null;
+        const reads = v ? Object.keys(v.buttons).filter(n => v.buttons[n]).concat(v.axes.map((x, i) => (Math.abs(x) >= 10 ? 'Axis' + (i + 1) + ' ' + x : null)).filter(Boolean)) : [];
+        t = `${isV5Pad(pad) ? 'V5 Controller' : pad.id.replace(/\s*\(.*$/, '')} connected (${savedMap(pad) ? 'your setup' : 'not set up yet: click Set up controller'}) · buttons down: ${raw.length ? raw.join(', ') : 'none'}` + (v ? ` · your code reads: ${reads.length ? reads.join(', ') : 'nothing'}` : '');
+      }
+      if (box.textContent !== t) box.textContent = t;
+    };
+    show();
+    watchPad.timer = setInterval(show, 100);
+  }
   function pollPadCapture() {
     if (!capture || capture.kind !== 'pad') return;
     const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
@@ -1145,10 +1389,24 @@
     $('driveMode').addEventListener('change', fillAutonChoices);
     $('driveAuton').addEventListener('change', () => local('driveAuton', $('driveAuton').value));
     $('driveAuton').addEventListener('focus', () => { const v = $('driveAuton').value; fillAutonChoices(); $('driveAuton').value = v; });
-    $('driveStart').addEventListener('click', () => { if (state.driving) { drv.restart = false; state.driveStop = true; } else startDriving(); });
-    $('driveControls').addEventListener('click', () => { capture = null; renderControlsMenu(); $('controlsMenu').hidden = false; });
+    $('driveStart').addEventListener('click', () => { if (state.driving) { drv.restart = false; state.driveStop = true; } else { if (finalShown) { finalShown = null; $('finalScore').hidden = true; } startDriving(); } });
+    $('fsAgain').addEventListener('click', () => closeFinal(true));
+    $('padSetupBtn').addEventListener('click', startPadSetup);
+    $('padSetupSkip').addEventListener('click', () => { if (padSetup) nextPadStep(); });
+    $('padSetupCancel').addEventListener('click', () => endPadSetup('Setup canceled: nothing changed.'));
+    $('fsExit').addEventListener('click', () => closeFinal(false));
+    $('driveControls').addEventListener('click', () => { capture = null; renderControlsMenu(); $('controlsMenu').hidden = false; watchPad(); });
     $('controlsClose').addEventListener('click', () => { capture = null; $('controlsMenu').hidden = true; });
-    $('controlsReset').addEventListener('click', () => { Object.assign(driveCfg, JSON.parse(JSON.stringify(DRIVE_DEFAULTS)), { v: 2 }); saveDriveCfg(); renderControlsMenu(); });
+    $('controlsReset').addEventListener('click', () => { Object.assign(driveCfg, JSON.parse(JSON.stringify(DRIVE_DEFAULTS)), { v: 2, v5keys: JSON.parse(JSON.stringify(V5_KEY_DEFAULTS)) }); saveDriveCfg(); renderControlsMenu(); });
+    $('ctlDriveWith').addEventListener('change', () => { driveCfg.driveWith = $('ctlDriveWith').value; saveDriveCfg(); capture = null; renderControlsMenu(); if (!state.driving) $('driveHud').textContent = driveHint(); });
+    $('ctlCodePaste').addEventListener('click', () => { $('ctlCodeBox').hidden = !$('ctlCodeBox').hidden; if (!$('ctlCodeBox').hidden) { $('ctlCodeText').value = local('driverCode') || ''; $('ctlCodeText').focus(); } });
+    $('ctlCodeUse').addEventListener('click', () => {
+      const text = $('ctlCodeText').value;
+      if (!/\bvoid\s+runDriver\s*\(/.test(text)) { toast('That has no runDriver(): paste all of user.cpp'); return; }
+      local('driverCode', text); $('ctlCodeBox').hidden = true; renderControlsMenu(); toast('Driving practice will use this user.cpp');
+    });
+    $('ctlCodeClear').addEventListener('click', () => { try { localStorage.removeItem('route-lab:driverCode'); } catch (e) { /* none */ } renderControlsMenu(); toast('Back to user.cpp from the last build'); });
+    $('driveHud').textContent = driveHint();
     $('ctlStyle').addEventListener('change', () => { driveCfg.style = $('ctlStyle').value; saveDriveCfg(); renderControlsMenu(); });
     $('ctlClawMode').addEventListener('change', () => { driveCfg.clawMode = $('ctlClawMode').value; saveDriveCfg(); renderControlsMenu(); });
     $('ctlClawKeys').addEventListener('change', () => { driveCfg.clawKeys = $('ctlClawKeys').value; saveDriveCfg(); renderControlsMenu(); });
@@ -1158,11 +1416,15 @@
     window.addEventListener('keydown', e => {
       if (capture && capture.kind === 'key') {
         e.preventDefault(); e.stopImmediatePropagation();
-        const list = driveCfg.keys[capture.a];
-        if (e.code === 'Escape') { if (!capture.add) driveCfg.keys[capture.a] = []; }
+        const keys = capture.list || driveCfg.keys, list = keys[capture.a];
+        if (e.code === 'Escape') { if (!capture.add) keys[capture.a] = []; }
         else if (capture.add) { if (!list.includes(e.code)) list.push(e.code); }
-        else driveCfg.keys[capture.a] = [e.code];
+        else keys[capture.a] = [e.code];
         saveDriveCfg(); capture = null; renderControlsMenu(); return;
+      }
+      if (finalShown && !state.driving) {
+        if (e.code === 'Escape' || e.code === 'Enter' || e.code === 'KeyL') { e.preventDefault(); e.stopImmediatePropagation(); closeFinal(e.code !== 'Escape'); }
+        return;
       }
       if (!state.driving) return;
       if (e.code === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); drv.restart = false; state.driveStop = true; return; }

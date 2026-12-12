@@ -232,6 +232,15 @@
   .sb-time { font: 800 26px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
   .sb-sub { font: 600 11px var(--mono); color: #ccc; white-space: nowrap; }
   .scoreboard.paused .sb-time { color: #f5c542; }
+  #finalScore { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; min-width: 300px; padding: 20px 28px; border-radius: 12px; text-align: center; background: rgba(10, 14, 22, .92); border: 1px solid rgba(255,255,255,.2); color: #fff; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+  #fsTitle { font-size: 14px; letter-spacing: .04em; text-transform: uppercase; color: #b8c4d6; }
+  #fsMain { margin: 10px 0 6px; font: 900 64px/1 var(--mono); display: flex; justify-content: center; align-items: baseline; gap: 14px; }
+  #fsMain .fs-unit { font: 600 16px/1 inherit; color: #b8c4d6; }
+  #fsMain .fs-red { color: #ff6b6b; } #fsMain .fs-blue { color: #6bb0ff; } #fsMain .fs-dash { color: #8894a8; }
+  #fsSub { font-size: 15px; color: #dfe6f0; margin-bottom: 16px; }
+  .fs-actions { display: flex; gap: 10px; justify-content: center; }
+  #v5screen { position: absolute; left: 10px; bottom: 10px; z-index: 4; margin: 0; pointer-events: none; min-width: 19ch; padding: 6px 9px; border-radius: 6px; background: rgba(8, 12, 18, .82); border: 1px solid rgba(255,255,255,.18); color: #cfe8ff; font: 600 13px/1.35 var(--mono); white-space: pre; }
+  #ctlCodeText { width: 100%; box-sizing: border-box; font: 12px/1.4 var(--mono); }
   #countdown { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); z-index: 4; pointer-events: none; font: 900 120px/1 var(--mono); color: #fff; text-shadow: 0 4px 24px rgba(0,0,0,.7), 0 0 2px #000; }
   #countdown.go { color: #4ade80; }
   #countdown.pop { animation: cdpop .35s ease-out; }
@@ -324,15 +333,34 @@
       <div class="controls-menu" id="controlsMenu" role="dialog" aria-label="Driving controls" hidden>
         <div class="ctl-head"><strong>Driving controls</strong><button id="controlsClose" type="button">Done</button></div>
         <div class="row">
+          <label class="field-in"><span>Drive with</span><select id="ctlDriveWith"><option value="code">My driver code (V5 Controller layout)</option><option value="lab">Route Lab controls</option></select></label>
+        </div>
+        <div class="row" id="ctlCodeRow">
+          <span class="ctl-note" id="ctlCodeSrc"></span>
+          <button id="ctlCodePaste" type="button" title="Changed runDriver() since the last build? Paste all of user.cpp here">Paste updated user.cpp…</button>
+          <button id="ctlCodeClear" type="button" hidden>Use built user.cpp</button>
+        </div>
+        <p class="note" id="padStatus" aria-live="polite"></p>
+        <div class="row" id="padSetupRow">
+          <button id="padSetupBtn" type="button" title="Push each stick and press each button when asked, so the sim knows your controller">Set up controller…</button>
+          <strong id="padSetupMsg" aria-live="assertive"></strong>
+          <button id="padSetupSkip" type="button" hidden>Skip this one</button>
+          <button id="padSetupCancel" type="button" hidden>Cancel</button>
+        </div>
+        <div id="ctlCodeBox" hidden>
+          <textarea id="ctlCodeText" rows="8" spellcheck="false" placeholder="Paste all of custom/src/user.cpp"></textarea>
+          <div class="rail-actions"><button id="ctlCodeUse" type="button">Use this</button></div>
+        </div>
+        <div class="row" id="ctlLabRow1">
           <label class="field-in"><span>Drive style</span><select id="ctlStyle"><option value="arcade">Arcade (forward + turn)</option><option value="tank">Tank (each side)</option></select></label>
           <label class="field-in"><span>Drive speed</span><input type="range" id="ctlDrive" min="0.3" max="1" step="0.05"></label>
           <label class="field-in" id="ctlTurnWrap"><span>Turn speed</span><input type="range" id="ctlTurn" min="0.3" max="1" step="0.05"></label>
         </div>
-        <div class="row">
+        <div class="row" id="ctlLabRow2">
           <label class="field-in"><span>Claw key</span><select id="ctlClawMode"><option value="toggle">Toggle (press: close / open)</option><option value="hold">Hold (closed while held)</option></select></label>
           <label class="field-in"><span>Claw keys</span><select id="ctlClawKeys"><option value="one">One key</option><option value="two">Two keys (close, open)</option></select></label>
         </div>
-        <div class="ctl-row ctl-cols"><span>Action</span><span>Key</span><span>Gamepad</span></div>
+        <div class="ctl-row ctl-cols" id="ctlCols"><span>Action</span><span>Key</span><span>Gamepad</span></div>
         <div id="controlsList"></div>
         <p class="note" id="ctlPadNote"></p>
         <div class="rail-actions"><button id="controlsReset" type="button">Reset to defaults</button></div>
@@ -342,6 +370,13 @@
           <canvas id="field" aria-label="Field, robot and Scoring Objects"></canvas>
           <div id="view3dHost" hidden></div>
           <div id="countdown" aria-live="assertive" hidden></div>
+          <div id="finalScore" role="dialog" aria-label="Final score" hidden>
+            <div id="fsTitle"></div>
+            <div id="fsMain"></div>
+            <div id="fsSub"></div>
+            <div class="fs-actions"><button id="fsAgain" type="button" class="drive-go">Try again (Enter)</button><button id="fsExit" type="button">Exit (Esc)</button></div>
+          </div>
+          <pre id="v5screen" title="Your V5 Controller's screen (what runDriver() prints)" hidden></pre>
           <div id="pinDot" hidden></div>
           <div id="pinBubble" role="dialog" aria-label="Coordinates of the clicked spot" hidden>
             <div class="pin-code"><span id="pinCode"></span><button id="pinCopy" type="button" title="Copy x, y">Copy</button><button id="pinClose" type="button" aria-label="Close">&times;</button></div>
